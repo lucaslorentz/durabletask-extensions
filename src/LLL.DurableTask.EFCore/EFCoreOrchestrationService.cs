@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DurableTask.Core;
+using DurableTask.Core.Exceptions;
 using DurableTask.Core.History;
 using DurableTask.Core.Settings;
 using LLL.DurableTask.Core;
@@ -221,7 +222,15 @@ public partial class EFCoreOrchestrationService :
             dbContext.Instances.Attach(session.Instance);
             session.Instance.LockId = null;
             session.Instance.LockedUntil = DateTime.UtcNow;
-            await dbContext.SaveChangesAsync();
+            try
+            {
+                await dbContext.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // LockId is a concurrency token: the lock was lost, and it is not ours to release anymore
+                _logger.LogWarning("Instance {InstanceId} is no longer locked by this session, not releasing it", session.Instance.InstanceId);
+            }
             session.Released = true;
         }
     }
@@ -237,7 +246,15 @@ public partial class EFCoreOrchestrationService :
         session.Instance.LockId = null;
         // TODO: Exponential backoff
         session.Instance.LockedUntil = DateTime.UtcNow.AddMinutes(1);
-        await dbContext.SaveChangesAsync();
+        try
+        {
+            await dbContext.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // LockId is a concurrency token: the lock was lost, and it is not ours to abandon anymore
+            _logger.LogWarning("Instance {InstanceId} is no longer locked by this session, not abandoning it", session.Instance.InstanceId);
+        }
         session.Released = true;
     }
 
@@ -386,6 +403,11 @@ public partial class EFCoreOrchestrationService :
             // Update instance
             _instanceMapper.UpdateInstance(session.Instance, newOrchestrationRuntimeState);
 
+            // Extended sessions keep processing batches of the same instance, and DTFx only renews the lock
+            // while a batch runs. Extend it here, so it does not expire between batches. The update is
+            // conditional on LockId (concurrency token), so a session that lost its lock cannot checkpoint.
+            session.Instance.LockedUntil = DateTime.UtcNow.Add(_options.OrchestrationLockTimeout);
+
             // Update current execution
             EnrichNewEventsInput(workItem.OrchestrationRuntimeState, outboundMessages, orchestratorMessages);
             session.Execution = await SaveExecutionAsync(dbContext, workItem.OrchestrationRuntimeState, session.Execution);
@@ -397,8 +419,18 @@ public partial class EFCoreOrchestrationService :
                 session.Execution = await SaveExecutionAsync(dbContext, newOrchestrationRuntimeState);
             }
 
-            await dbContext.SaveChangesAsync();
+            try
+            {
+                await dbContext.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException e)
+            {
+                throw new SessionAbortedException($"Lost the lock for instance '{session.Instance.InstanceId}'.", e);
+            }
         });
+
+        // DTFx schedules lock renewals from this value
+        workItem.LockedUntilUtc = session.Instance.LockedUntil;
 
         session.RuntimeState = newOrchestrationRuntimeState;
         session.ClearMessages();
