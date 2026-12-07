@@ -1,7 +1,7 @@
 ﻿using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using DurableTask.Core;
@@ -20,7 +20,27 @@ public class WorkerOrchestrationService : IOrchestrationService
     private readonly bool _hasAllOrchestrations;
     private readonly bool _hasAllActivities;
 
-    public static ConcurrentDictionary<string, IServiceScope> OrchestrationsServiceScopes { get; } = new ConcurrentDictionary<string, IServiceScope>();
+    // Keyed by work item (reference equality), not instance id: after a lost lock, two work items of the
+    // same instance can coexist, and cleaning up one must not dispose the other's scope.
+    // Weak keys, so a work item DTFx drops without releasing does not leave its entry here forever.
+    private static readonly ConditionalWeakTable<TaskOrchestrationWorkItem, IServiceScope> _serviceScopes = new();
+
+    internal static IServiceScope GetServiceScope(TaskOrchestrationWorkItem workItem)
+    {
+        return _serviceScopes.TryGetValue(workItem, out var serviceScope)
+            ? serviceScope
+            : throw new InvalidOperationException($"No service scope for the work item of instance '{workItem.InstanceId}': it was never locked by this service or was already released.");
+    }
+
+    private static void DisposeServiceScope(TaskOrchestrationWorkItem workItem)
+    {
+        // DTFx abandons and then releases the same work item, so this can run twice
+        if (_serviceScopes.TryGetValue(workItem, out var serviceScope))
+        {
+            _serviceScopes.Remove(workItem);
+            serviceScope.Dispose();
+        }
+    }
 
     public int TaskOrchestrationDispatcherCount => _orchestrations.Length == 0
         ? 0
@@ -58,7 +78,7 @@ public class WorkerOrchestrationService : IOrchestrationService
 
         if (workItem is not null)
         {
-            OrchestrationsServiceScopes.TryAdd(workItem.InstanceId, _serviceScopeFactory.CreateScope());
+            _serviceScopes.AddOrUpdate(workItem, _serviceScopeFactory.CreateScope());
         }
 
         return workItem;
@@ -66,16 +86,14 @@ public class WorkerOrchestrationService : IOrchestrationService
 
     public Task AbandonTaskOrchestrationWorkItemAsync(TaskOrchestrationWorkItem workItem)
     {
-        if (OrchestrationsServiceScopes.TryRemove(workItem.InstanceId, out var serviceScope))
-            serviceScope.Dispose();
+        DisposeServiceScope(workItem);
 
         return _innerOrchestrationService.AbandonTaskOrchestrationWorkItemAsync(workItem);
     }
 
     public Task ReleaseTaskOrchestrationWorkItemAsync(TaskOrchestrationWorkItem workItem)
     {
-        if (OrchestrationsServiceScopes.TryRemove(workItem.InstanceId, out var serviceScope))
-            serviceScope.Dispose();
+        DisposeServiceScope(workItem);
 
         return _innerOrchestrationService.ReleaseTaskOrchestrationWorkItemAsync(workItem);
     }
