@@ -156,9 +156,36 @@ public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextEx
     protected override async Task<int> ExecuteDeleteAsync<T>(OrchestrationDbContext dbContext, IQueryable<T> query)
         where T : class
     {
-        var entities = await query.ToArrayAsync();
+        var entities = await IncludeDependents(query).ToArrayAsync();
+
+        if (entities is Execution[] executions)
+            await LoadMessagesOfAsync(dbContext, executions);
+
         dbContext.Set<T>().RemoveRange(entities);
         await dbContext.SaveChangesAsync();
         return entities.Length;
+    }
+
+    // A database deletes what depends on the deleted rows (ON DELETE CASCADE). This provider has no foreign keys, so
+    // the only cascade is EF's, which reaches what it tracks: load the dependents of an execution (its events, the
+    // instance that points to it and, below, the messages of that instance) so that removing it removes them too.
+    // Otherwise a purge would leave the instance behind, and creating it again would fail
+    private static IQueryable<T> IncludeDependents<T>(IQueryable<T> query)
+        where T : class
+    {
+        return query is IQueryable<Execution> executions
+            ? (IQueryable<T>)executions.Include(e => e.Events).Include(e => e.LastExecutionInstance)
+            : query;
+    }
+
+    private static async Task LoadMessagesOfAsync(OrchestrationDbContext dbContext, Execution[] executions)
+    {
+        var instanceIds = executions
+            .Where(e => e.LastExecutionInstance is not null)
+            .Select(e => e.LastExecutionInstance.InstanceId)
+            .ToArray();
+
+        await dbContext.OrchestrationMessages.Where(m => instanceIds.Contains(m.InstanceId)).LoadAsync();
+        await dbContext.ActivityMessages.Where(m => instanceIds.Contains(m.InstanceId)).LoadAsync();
     }
 }

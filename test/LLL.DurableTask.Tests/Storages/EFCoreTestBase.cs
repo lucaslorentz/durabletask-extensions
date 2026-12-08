@@ -441,6 +441,68 @@ public abstract class EFCoreTestBase : StorageTestBase
     }
 
     [SkippableFact]
+    public async Task PurgedInstance_ShouldLeaveNothingBehindAndBeCreatableAgain()
+    {
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var purgeClient = _host.Services.GetRequiredService<IOrchestrationServicePurgeClient>();
+        var dbContextFactory = _host.Services.GetRequiredService<IDbContextFactory<OrchestrationDbContext>>();
+        var instanceId = Guid.NewGuid().ToString("N");
+
+        var first = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name, EmptyOrchestration.Version, instanceId, string.Empty);
+        await taskHubClient.WaitForOrchestrationAsync(first, FastWaitTimeout);
+
+        await purgeClient.PurgeInstanceStateAsync(instanceId);
+
+        // The database deletes the instance together with its last execution (ON DELETE CASCADE)
+        using (var dbContext = await dbContextFactory.CreateDbContextAsync())
+        {
+            (await dbContext.Instances.AnyAsync(i => i.InstanceId == instanceId)).Should().BeFalse();
+            (await dbContext.Executions.AnyAsync(e => e.InstanceId == instanceId)).Should().BeFalse();
+            (await dbContext.Events.AnyAsync(e => e.InstanceId == instanceId)).Should().BeFalse();
+        }
+
+        var second = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name, EmptyOrchestration.Version, instanceId, string.Empty);
+        var state = await taskHubClient.WaitForOrchestrationAsync(second, FastWaitTimeout);
+
+        second.ExecutionId.Should().NotBe(first.ExecutionId);
+        state.OrchestrationStatus.Should().Be(OrchestrationStatus.Completed);
+    }
+
+    [SkippableFact]
+    public async Task PurgedInstance_ShouldLeaveNoPendingMessagesBehind()
+    {
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var purgeClient = _host.Services.GetRequiredService<IOrchestrationServicePurgeClient>();
+        var dbContextFactory = _host.Services.GetRequiredService<IDbContextFactory<OrchestrationDbContext>>();
+
+        // The timer leaves a message in the queue until it fires
+        var instance = await taskHubClient.CreateOrchestrationInstanceAsync(
+            TimerOrchestration.Name, TimerOrchestration.Version, string.Empty);
+
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (true)
+        {
+            using var dbContext = await dbContextFactory.CreateDbContextAsync();
+            if (await dbContext.OrchestrationMessages.AnyAsync(m => m.InstanceId == instance.InstanceId))
+                break;
+
+            DateTime.UtcNow.Should().BeBefore(deadline, "the timer message should have been written");
+            await Task.Delay(20);
+        }
+
+        await purgeClient.PurgeInstanceStateAsync(instance.InstanceId);
+
+        using (var dbContext = await dbContextFactory.CreateDbContextAsync())
+        {
+            (await dbContext.OrchestrationMessages.AnyAsync(m => m.InstanceId == instance.InstanceId)).Should().BeFalse();
+            (await dbContext.ActivityMessages.AnyAsync(m => m.InstanceId == instance.InstanceId)).Should().BeFalse();
+            (await dbContext.Instances.AnyAsync(i => i.InstanceId == instance.InstanceId)).Should().BeFalse();
+        }
+    }
+
+    [SkippableFact]
     public async Task CompleteTaskOrchestrationWorkItem_ShouldExtendInstanceLock()
     {
         var name = UniqueName("extend-lock-orchestration");
