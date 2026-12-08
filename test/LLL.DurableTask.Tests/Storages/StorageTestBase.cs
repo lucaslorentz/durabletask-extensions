@@ -383,6 +383,9 @@ public abstract class StorageTestBase : IAsyncLifetime
             EmptyOrchestration.Version,
             string.Empty);
 
+        // Wait for completion so the worker is not holding row locks that purge would skip
+        await taskHubClient.WaitForOrchestrationAsync(instance, FastWaitTimeout);
+
         var state = await taskHubClient.GetOrchestrationStateAsync(instance.InstanceId);
         state.Should().NotBeNull();
 
