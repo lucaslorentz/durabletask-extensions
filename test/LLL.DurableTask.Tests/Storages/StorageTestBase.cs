@@ -28,6 +28,7 @@ public abstract class StorageTestBase : IAsyncLifetime
     protected TimeSpan FastWaitTimeout { get; set; } = TimeSpan.FromSeconds(20);
     protected TimeSpan SlowWaitTimeout { get; set; } = TimeSpan.FromSeconds(30);
     protected bool SupportsMultipleExecutionStorage { get; set; } = true;
+    protected bool FailsWhenWaitingForAMissingInstance { get; set; }
     protected bool SupportsTags { get; set; } = true;
     protected bool SupportsEventsAfterCompletion { get; set; } = true;
 
@@ -350,6 +351,32 @@ public abstract class StorageTestBase : IAsyncLifetime
 
     [Trait("Category", "Integration")]
     [SkippableFact]
+    public async Task WaitForOrchestration_ShouldReturnTheTags()
+    {
+        Skip.IfNot(SupportsTags, "Tags not supported");
+
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+
+        var tags = new Dictionary<string, string> {
+            { "Tag1", "Value1" },
+            { "Tag2", "Value2" }
+        };
+
+        var instance = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name,
+            EmptyOrchestration.Version,
+            Guid.NewGuid().ToString(),
+            string.Empty,
+            tags);
+
+        var state = await taskHubClient.WaitForOrchestrationAsync(instance, FastWaitTimeout);
+
+        state.Should().NotBeNull();
+        state.Tags.Should().BeEquivalentTo(tags);
+    }
+
+    [Trait("Category", "Integration")]
+    [SkippableFact]
     public async Task PurgeInstanceStateWithInstanceId_ShouldPurge()
     {
         var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
@@ -368,6 +395,108 @@ public abstract class StorageTestBase : IAsyncLifetime
 
         var stateAfterPurge = await taskHubClient.GetOrchestrationStateAsync(instance.InstanceId);
         stateAfterPurge.Should().BeNull();
+    }
+
+    // Waiting for the latest execution of an instance (instance id only) and for one execution (with its id) are
+    // two queries: every case runs both
+    private static OrchestrationInstance WaitTarget(OrchestrationInstance created, bool useExecutionId)
+        => new() { InstanceId = created.InstanceId, ExecutionId = useExecutionId ? created.ExecutionId : null };
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitForOrchestration_ShouldReturnTheFinalState(bool useExecutionId)
+    {
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var created = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name, EmptyOrchestration.Version, string.Empty);
+
+        var state = await taskHubClient.WaitForOrchestrationAsync(WaitTarget(created, useExecutionId), FastWaitTimeout);
+
+        state.Should().NotBeNull();
+        state.OrchestrationStatus.Should().Be(OrchestrationStatus.Completed);
+        state.OrchestrationInstance.ExecutionId.Should().Be(created.ExecutionId);
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitForOrchestration_WhenTheInstanceDoesNotExist_ShouldFailAtOnce(bool useExecutionId)
+    {
+        Skip.IfNot(FailsWhenWaitingForAMissingInstance, "Waiting for a missing instance does not fail");
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+
+        var missing = new OrchestrationInstance
+        {
+            InstanceId = Guid.NewGuid().ToString("N"),
+            ExecutionId = useExecutionId ? Guid.NewGuid().ToString("N") : null
+        };
+        var wait = () => taskHubClient.WaitForOrchestrationAsync(missing, TimeSpan.FromSeconds(30));
+
+        // Not after the 30 s timeout: the instance is not there, and waiting would not change that
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+        await wait.Should().ThrowAsync<OrchestrationInstanceNotFoundException>().WithMessage("*not found*");
+        stopwatch.Elapsed.Should().BeLessThan(TimeSpan.FromSeconds(5));
+    }
+
+    [SkippableFact]
+    public async Task WaitForOrchestration_WhenTheExecutionDoesNotExist_ShouldFailAtOnce()
+    {
+        Skip.IfNot(FailsWhenWaitingForAMissingInstance, "Waiting for a missing instance does not fail");
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var created = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name, EmptyOrchestration.Version, string.Empty);
+        await taskHubClient.WaitForOrchestrationAsync(created, FastWaitTimeout);
+
+        // The instance exists, but not this execution of it
+        var wait = () => taskHubClient.WaitForOrchestrationAsync(
+            new OrchestrationInstance { InstanceId = created.InstanceId, ExecutionId = Guid.NewGuid().ToString("N") },
+            TimeSpan.FromSeconds(30));
+
+        await wait.Should().ThrowAsync<OrchestrationInstanceNotFoundException>().WithMessage("*execution*not found*");
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitForOrchestration_WhenTheInstanceWasPurged_ShouldFail(bool useExecutionId)
+    {
+        Skip.IfNot(FailsWhenWaitingForAMissingInstance, "Waiting for a missing instance does not fail");
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var purgeClient = _host.Services.GetService<IOrchestrationServicePurgeClient>();
+        Skip.If(purgeClient is null, "Purge instance not supported");
+
+        var created = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name, EmptyOrchestration.Version, string.Empty);
+        await taskHubClient.WaitForOrchestrationAsync(created, FastWaitTimeout);
+        await purgeClient.PurgeInstanceStateAsync(created.InstanceId);
+
+        var wait = () => taskHubClient.WaitForOrchestrationAsync(WaitTarget(created, useExecutionId), TimeSpan.FromSeconds(30));
+
+        await wait.Should().ThrowAsync<OrchestrationInstanceNotFoundException>().WithMessage("*not found*");
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitForOrchestration_WhenTheInstanceIsPurgedWhileWaiting_ShouldFail(bool useExecutionId)
+    {
+        Skip.IfNot(FailsWhenWaitingForAMissingInstance, "Waiting for a missing instance does not fail");
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var purgeClient = _host.Services.GetService<IOrchestrationServicePurgeClient>();
+        Skip.If(purgeClient is null, "Purge instance not supported");
+
+        // Stays running: it waits for an event that never comes
+        var created = await taskHubClient.CreateOrchestrationInstanceAsync(
+            WaitForEventOrchestration.Name, WaitForEventOrchestration.Version, string.Empty);
+
+        var wait = taskHubClient.WaitForOrchestrationAsync(WaitTarget(created, useExecutionId), TimeSpan.FromSeconds(3));
+        await Task.Delay(500);
+        await purgeClient.PurgeInstanceStateAsync(created.InstanceId);
+
+        var act = () => wait;
+
+        await act.Should().ThrowAsync<OrchestrationInstanceNotFoundException>().WithMessage("*not found*");
     }
 
     [Trait("Category", "Integration")]

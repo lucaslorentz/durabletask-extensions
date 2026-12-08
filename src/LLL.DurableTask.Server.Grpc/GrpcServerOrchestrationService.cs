@@ -143,11 +143,19 @@ public class GrpcServerOrchestrationService : OrchestrationServiceBase
 
     public override async Task<WaitForOrchestrationResponse> WaitForOrchestration(WaitForOrchestrationRequest request, ServerCallContext context)
     {
-        var state = await _orchestrationServiceClient.WaitForOrchestrationAsync(
-            request.InstanceId,
-            request.ExecutionId,
-            request.Timeout.ToTimeSpan(),
-            context.CancellationToken);
+        OrchestrationState state;
+        try
+        {
+            state = await _orchestrationServiceClient.WaitForOrchestrationAsync(
+                request.InstanceId,
+                request.ExecutionId,
+                request.Timeout.ToTimeSpan(),
+                context.CancellationToken);
+        }
+        catch (OrchestrationInstanceNotFoundException e)
+        {
+            throw new RpcException(new Status(StatusCode.NotFound, e.Message));
+        }
 
         var response = new WaitForOrchestrationResponse
         {

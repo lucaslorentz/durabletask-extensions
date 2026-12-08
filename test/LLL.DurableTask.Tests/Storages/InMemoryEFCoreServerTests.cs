@@ -12,6 +12,7 @@ public class InMemoryEFCoreServerTests : ServerStorageTestBase
     public InMemoryEFCoreServerTests(ITestOutputHelper output) : base(output)
     {
         _databaseId = Guid.NewGuid().ToString();
+        FailsWhenWaitingForAMissingInstance = true;
     }
 
     protected override void ConfigureServerStorage(IServiceCollection services)
