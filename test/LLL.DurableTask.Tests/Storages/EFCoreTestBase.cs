@@ -28,6 +28,7 @@ public abstract class EFCoreTestBase : StorageTestBase
     protected EFCoreTestBase(ITestOutputHelper output) : base(output)
     {
         _output = output;
+        FailsWhenWaitingForAMissingInstance = true;
     }
 
     protected override async Task AssertNoPendingMessagesAsync(string instanceId)

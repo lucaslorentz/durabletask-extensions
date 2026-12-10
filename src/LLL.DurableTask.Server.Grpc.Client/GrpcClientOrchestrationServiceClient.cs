@@ -144,7 +144,15 @@ public partial class GrpcClientOrchestrationService :
 
         var callOptions = new CallOptions(cancellationToken: cancellationToken);
 
-        var response = await _client.WaitForOrchestrationAsync(request, callOptions);
+        WaitForOrchestrationResponse response;
+        try
+        {
+            response = await _client.WaitForOrchestrationAsync(request, callOptions);
+        }
+        catch (RpcException e) when (e.StatusCode == StatusCode.NotFound)
+        {
+            throw new OrchestrationInstanceNotFoundException(e.Status.Detail, e);
+        }
 
         return string.IsNullOrEmpty(response.State) ? null : _options.DataConverter.Deserialize<OrchestrationState>(response.State);
     }
