@@ -1,4 +1,3 @@
-#if !NET10_0
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,4 +22,3 @@ public class MySqlDistributedTracingTests : DistributedTracingTestBase
              .UseMySql(connectionString, MySqlServerVersion.AutoDetect(connectionString));
     }
 }
-#endif
