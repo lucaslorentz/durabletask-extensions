@@ -33,12 +33,10 @@ public abstract class DistributedTracingTestBase : IAsyncLifetime
     {
         _output = output;
 
-#if NET10_0
+#if NET11_0
+        var framework = "net11";
+#elif NET10_0
         var framework = "net10";
-#elif NET9_0
-        var framework = "net9";
-#elif NET8_0
-        var framework = "net8";
 #endif
 
         Configuration = new ConfigurationBuilder()

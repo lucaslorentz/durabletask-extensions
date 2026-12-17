@@ -65,7 +65,7 @@
   <!--
     pnpm build runs before DispatchToInnerBuilds (outer build, TargetFramework is empty)
     to avoid parallel builds across TFMs racing on the shared app/build directory.
-    The !Exists check is a fallback for single-TFM builds (e.g. dotnet build -f net9.0)
+    The !Exists check is a fallback for single-TFM builds (e.g. dotnet build -f net11.0)
     where DispatchToInnerBuilds is not invoked.
   -->
   <Target Name="PnpmBuild" BeforeTargets="DispatchToInnerBuilds;SpaEmbedResources" Condition="'$(TargetFramework)' == '' or !Exists('$(SpaRoot)build/index.html')" Inputs="@(SpaInputFiles)" Outputs="$(SpaRoot)build/index.html">
