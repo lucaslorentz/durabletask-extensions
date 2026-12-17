@@ -2,10 +2,10 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "AppHost sample",
-            "type": "dotnet",
+            "type": "aspire",
             "request": "launch",
-            "projectPath": "${workspaceFolder}/samples/AppHost/AppHost.csproj"
+            "name": "Aspire orchestration",
+            "program": "${workspaceFolder}"
         },
         {
             "name": "SingleService sample",
