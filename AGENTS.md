@@ -1,4 +1,4 @@
-# Claude Code Instructions
+# Agent Instructions
 
 ## Language
 
@@ -59,9 +59,11 @@ Only commit after all steps above pass successfully.
 
 Since src/ projects are **published NuGet libraries**:
 
-- **Microsoft.Extensions.\*** and **Microsoft.EntityFrameworkCore.\*** must stay at the **minimum
-  compatible version** for each TFM (e.g., 10.0.0 not 10.0.3 for net10.0). This maximizes
-  compatibility for consumers.
+- **Framework packages** (Microsoft.Extensions.\*, Microsoft.EntityFrameworkCore.\*, and the
+  per-TFM EF providers) are referenced **per target framework**: a conditional `<ItemGroup>`
+  for each TFM, using a **major-version wildcard** matching the TFM (`10.*` for net10.0,
+  `11.*` for net11.0). This keeps references within the target's framework band (no
+  cross-major pins) while still floating to the latest patch version.
 - **Non-framework packages** (DurableTask.Core, gRPC, Protobuf, SourceLink, etc.) should be
   updated to latest stable versions.
 - **Test, sample, and benchmark projects** (not published) can use latest versions freely.
