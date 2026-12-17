@@ -7,7 +7,7 @@ English for everything: code, commits, PR titles/bodies, issue/PR comments, and 
 ## Project Overview
 
 This is a .NET library (NuGet packages) extending Azure Durable Task Framework.
-Multi-target: net10.0, net9.0, net8.0. Frontend: React 18 + MUI 5 + TypeScript + Vite.
+Multi-target: net10.0, net11.0. Frontend: React 18 + MUI 5 + TypeScript + Vite.
 
 ## Development Workflow
 
@@ -27,7 +27,7 @@ Must pass with **0 warnings and 0 errors**.
 dotnet test --filter "FullyQualifiedName~InMemory" --no-build
 ```
 
-InMemory tests run without Docker. All 3 TFMs (net10.0, net9.0, net8.0) must pass.
+InMemory tests run without Docker. All 3 TFMs (net10.0, net11.0) must pass.
 
 ### 3. UI Smoke Test via Aspire
 
