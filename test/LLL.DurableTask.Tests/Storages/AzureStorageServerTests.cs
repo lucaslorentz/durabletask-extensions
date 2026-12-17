@@ -1,4 +1,5 @@
-﻿using DurableTask.AzureStorage;
+﻿using System;
+using DurableTask.AzureStorage;
 using LLL.DurableTask.Worker.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,8 +28,11 @@ public class AzureStorageServerTests : ServerStorageTestBase
 
         services.AddDurableTaskAzureStorage(options =>
         {
-            options.TaskHubName = "test";
+            options.TaskHubName = TaskHubName;
             options.StorageAccountClientProvider = new StorageAccountClientProvider(connectionString);
+
+            // Cap the queue-polling backoff (default: 30s) so the recursive Fibonacci test's worst case is bounded.
+            options.MaxQueuePollingInterval = TimeSpan.FromSeconds(5);
         });
     }
 

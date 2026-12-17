@@ -31,6 +31,10 @@ public abstract class StorageTestBase : IAsyncLifetime
     protected bool SupportsTags { get; set; } = true;
     protected bool SupportsEventsAfterCompletion { get; set; } = true;
 
+    // Unique hub per test: an orchestration left behind by a timed-out test would otherwise be picked
+    // up and re-executed by the next test's worker, causing cascading timeouts.
+    protected string TaskHubName { get; } = "test" + Guid.NewGuid().ToString("N");
+
     public StorageTestBase(ITestOutputHelper output)
     {
         _output = output;
