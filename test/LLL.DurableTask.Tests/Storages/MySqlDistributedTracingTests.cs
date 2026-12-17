@@ -19,6 +19,6 @@ public class MySqlDistributedTracingTests : DistributedTracingTestBase
         Skip.If(string.IsNullOrWhiteSpace(connectionString), "MySql connection string not configured");
 
         services.AddDurableTaskEFCoreStorage()
-             .UseMySql(connectionString, MySqlServerVersion.AutoDetect(connectionString));
+             .UseMySql(connectionString, ServerVersion.AutoDetect(connectionString));
     }
 }
