@@ -1,26 +1,26 @@
 ﻿var builder = DistributedApplication.CreateBuilder(args);
 
-var server = builder.AddDotnetProject("server", "../samples/Server/Server.csproj");
+var server = builder.AddDotnetProject("server", "../Server/Server.csproj");
 
-builder.AddDotnetProject("api", "../samples/Api/Api.csproj")
+builder.AddDotnetProject("api", "../Api/Api.csproj")
     .WithReference(server);
 
-builder.AddDotnetProject("bpmnworker", "../samples/BpmnWorker/BpmnWorker.csproj")
+builder.AddDotnetProject("bpmnworker", "../BpmnWorker/BpmnWorker.csproj")
     .WithReference(server);
 
-builder.AddDotnetProject("carworker", "../samples/CarWorker/CarWorker.csproj")
+builder.AddDotnetProject("carworker", "../CarWorker/CarWorker.csproj")
     .WithReference(server);
 
-builder.AddDotnetProject("flightworker", "../samples/FlightWorker/FlightWorker.csproj")
+builder.AddDotnetProject("flightworker", "../FlightWorker/FlightWorker.csproj")
     .WithReference(server);
 
-builder.AddDotnetProject("hotelworker", "../samples/HotelWorker/HotelWorker.csproj")
+builder.AddDotnetProject("hotelworker", "../HotelWorker/HotelWorker.csproj")
     .WithReference(server);
 
-builder.AddDotnetProject("orchestrationworker", "../samples/OrchestrationWorker/OrchestrationWorker.csproj")
+builder.AddDotnetProject("orchestrationworker", "../OrchestrationWorker/OrchestrationWorker.csproj")
     .WithReference(server);
 
-builder.AddDotnetProject("ui", "../samples/Ui/Ui.csproj")
+builder.AddDotnetProject("ui", "../Ui/Ui.csproj")
     .WithReference(server);
 
 builder.Build().Run();

@@ -34,7 +34,7 @@ InMemory tests run without Docker. All 3 TFMs (net10.0, net11.0) must pass.
 Start all services at once using the Aspire AppHost:
 
 ```bash
-dotnet run --project samples/AppHost/AppHost.csproj
+aspire run
 ```
 
 This starts: Server, Api, Ui, OrchestrationWorker, CarWorker, FlightWorker, HotelWorker, BpmnWorker.
@@ -81,7 +81,7 @@ pnpm install
 pnpm build
 
 # Run all samples via Aspire
-dotnet run --project samples/AppHost/AppHost.csproj
+aspire run
 ```
 
 ## CI/CD
