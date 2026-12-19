@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Linq;
 using System.Threading.Tasks;
 using DurableTask.Core;
@@ -15,6 +15,7 @@ public abstract class OrchestrationDbContextExtensions
 
     public abstract Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action);
 
+    // Returns a concrete database timestamp for values assigned to tracked entities in application code.
     public async Task<T> WithinTransaction<T>(OrchestrationDbContext dbContext, Func<Task<T>> action)
     {
         T result = default;

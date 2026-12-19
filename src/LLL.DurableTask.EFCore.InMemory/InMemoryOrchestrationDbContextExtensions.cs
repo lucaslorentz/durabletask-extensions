@@ -1,7 +1,7 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
-using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using LLL.DurableTask.EFCore.Entities;
@@ -11,9 +11,9 @@ namespace LLL.DurableTask.EFCore.InMemory;
 
 public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextExtensions
 {
-    private readonly object _lock = new();
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _instancesSemaphores = new();
-    private readonly ConcurrentDictionary<OrchestrationDbContext, HashSet<string>> _lockedInstanes = new();
+    private static readonly object _lock = new();
+    private static readonly ConcurrentDictionary<string, SemaphoreSlim> _instancesSemaphores = new();
+    private static readonly ConditionalWeakTable<OrchestrationDbContext, ConcurrentDictionary<string, SemaphoreSlim>> _lockedInstances = new();
 
     public override Task Migrate(OrchestrationDbContext dbContext)
     {
@@ -22,32 +22,57 @@ public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextEx
 
     public override async Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action)
     {
-        await action();
+        try
+        {
+            await action();
+        }
+        finally
+        {
+            if (_lockedInstances.TryGetValue(dbContext, out var lockedInstances))
+            {
+                foreach (var entry in lockedInstances.ToArray())
+                {
+                    if (lockedInstances.TryRemove(entry.Key, out var semaphore))
+                        semaphore.Release();
+                }
+            }
+        }
     }
 
     public override async Task<Instance> LockInstanceForUpdate(OrchestrationDbContext dbContext, string instanceId)
     {
-        var instance = dbContext.Instances.Find(instanceId);
+        var lockedInstances = _lockedInstances.GetValue(dbContext, _ => new ConcurrentDictionary<string, SemaphoreSlim>());
 
-        if (instance is null)
-            return null;
+        if (lockedInstances.ContainsKey(instanceId))
+            return await dbContext.Instances.FindAsync(instanceId);
 
-        var lockedInstances = _lockedInstanes.GetOrAdd(dbContext, (d) => new HashSet<string>());
-        if (!lockedInstances.Add(instanceId))
-            return instance;
-
-        var semaphore = _instancesSemaphores.GetOrAdd(instanceId, (_) => new SemaphoreSlim(1));
+        var semaphore = _instancesSemaphores.GetOrAdd(instanceId, _ => new SemaphoreSlim(1, 1));
         await semaphore.WaitAsync();
 
-        dbContext.SaveChangesFailed += (o, e) => Unlock();
-        dbContext.SavedChanges += (o, e) => Unlock();
-
-        return instance;
-
-        void Unlock()
+        if (!lockedInstances.TryAdd(instanceId, semaphore))
         {
             semaphore.Release();
-            lockedInstances.Remove(instanceId);
+            return await dbContext.Instances.FindAsync(instanceId);
+        }
+
+        try
+        {
+            var instance = await dbContext.Instances.FindAsync(instanceId);
+
+            if (instance is null)
+            {
+                if (lockedInstances.TryRemove(instanceId, out _))
+                    semaphore.Release();
+            }
+
+            return instance;
+        }
+        catch
+        {
+            if (lockedInstances.TryRemove(instanceId, out _))
+                semaphore.Release();
+
+            throw;
         }
     }
 
@@ -57,13 +82,16 @@ public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextEx
     {
         lock (_lock)
         {
-            var instance = (
+            var now = DateTime.UtcNow;
+
+            var instances =
                 from b in dbContext.OrchestrationMessages
-                where b.AvailableAt <= DateTime.UtcNow
-                && b.Instance.LockedUntil <= DateTime.UtcNow
+                where b.AvailableAt <= now
+                    && b.Instance.LockedUntil <= now
                 orderby b.AvailableAt
-                select b.Instance
-            ).FirstOrDefault();
+                select b.Instance;
+
+            var instance = TryAcquireInstance(dbContext, instances);
 
             if (instance is null)
                 return Task.FromResult(default(Instance));
@@ -81,16 +109,22 @@ public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextEx
         string[] queues,
         TimeSpan lockTimeout)
     {
+        if (queues.Length == 0)
+            return Task.FromResult<Instance>(null);
+
         lock (_lock)
         {
-            var instance = (
+            var now = DateTime.UtcNow;
+
+            var instances =
                 from b in dbContext.OrchestrationMessages
-                where b.AvailableAt <= DateTime.UtcNow
-                && queues.Contains(b.Queue)
-                && b.Instance.LockedUntil <= DateTime.UtcNow
+                where b.AvailableAt <= now
+                    && queues.Contains(b.Queue)
+                    && b.Instance.LockedUntil <= now
                 orderby b.AvailableAt
-                select b.Instance
-            ).FirstOrDefault();
+                select b.Instance;
+
+            var instance = TryAcquireInstance(dbContext, instances);
 
             if (instance is null)
                 return Task.FromResult(default(Instance));
@@ -132,12 +166,15 @@ public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextEx
         string[] queues,
         TimeSpan lockTimeout)
     {
+        if (queues.Length == 0)
+            return Task.FromResult<ActivityMessage>(null);
+
         lock (_lock)
         {
             var activityMessage = (
                 from message in dbContext.ActivityMessages
                 where message.LockedUntil <= DateTime.UtcNow
-                && queues.Contains(message.Queue)
+                    && queues.Contains(message.Queue)
                 orderby message.LockedUntil
                 select message
             ).FirstOrDefault();
@@ -163,6 +200,7 @@ public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextEx
 
         dbContext.Set<T>().RemoveRange(entities);
         await dbContext.SaveChangesAsync();
+
         return entities.Length;
     }
 
@@ -187,5 +225,30 @@ public class InMemoryOrchestrationDbContextExtensions : OrchestrationDbContextEx
 
         await dbContext.OrchestrationMessages.Where(m => instanceIds.Contains(m.InstanceId)).LoadAsync();
         await dbContext.ActivityMessages.Where(m => instanceIds.Contains(m.InstanceId)).LoadAsync();
+    }
+
+    private static Instance TryAcquireInstance(
+        OrchestrationDbContext dbContext,
+        IQueryable<Instance> instances)
+    {
+        var lockedInstances = _lockedInstances.GetValue(dbContext, _ => new ConcurrentDictionary<string, SemaphoreSlim>());
+
+        foreach (var instance in instances.Distinct())
+        {
+            if (lockedInstances.ContainsKey(instance.InstanceId))
+                continue;
+
+            var semaphore = _instancesSemaphores.GetOrAdd(instance.InstanceId, _ => new SemaphoreSlim(1, 1));
+
+            if (!semaphore.Wait(0))
+                continue;
+
+            if (lockedInstances.TryAdd(instance.InstanceId, semaphore))
+                return instance;
+
+            semaphore.Release();
+        }
+
+        return null;
     }
 }

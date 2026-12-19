@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using DurableTask.Core;
 using DurableTask.Core.History;
 using LLL.DurableTask.EFCore.Entities;
@@ -22,7 +22,7 @@ public class InstanceMapper
             InstanceId = executionStartedEvent.OrchestrationInstance.InstanceId,
             LastExecutionId = executionStartedEvent.OrchestrationInstance.ExecutionId,
             LastQueue = QueueMapper.ToQueue(executionStartedEvent.Name, executionStartedEvent.Version),
-            LockedUntil = DateTime.UtcNow
+            LockedUntil = DateTime.UnixEpoch
         };
         return instance;
     }

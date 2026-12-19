@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -62,8 +62,7 @@ public class EFCoreOrchestrationSession : IOrchestrationSession
         OrchestrationDbContext dbContext,
         CancellationToken cancellationToken = default)
     {
-        // A variable, not DateTime.UtcNow inside the query: EF translates that to the database clock, while
-        // AvailableAt is stamped with the application clock (the lock queries also send the application time)
+        // Capture the application clock so availability checks use the same clock as message creation and leases.
         var utcNow = DateTime.UtcNow;
         var newDbMessages = await dbContext.OrchestrationMessages
             .Where(w => w.AvailableAt <= utcNow

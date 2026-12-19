@@ -4,7 +4,9 @@ using LLL.DurableTask.Worker.Attributes;
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddDurableTaskEFCoreStorage()
-    .UseInMemoryDatabase("Sample");
+  .UseInMemoryDatabase("Sample");
+//.UseNpgsql("Server=localhost;Port=5432;Database=durabletask;User Id=postgres;Password=root");
+
 builder.Services.AddDurableTaskClient();
 builder.Services.AddDurableTaskWorker(builder =>
 {
