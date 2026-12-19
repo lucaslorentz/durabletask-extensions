@@ -49,8 +49,8 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                     OrchestrationMessages.AvailableAt <= {0}
                     AND Instances.LockedUntil <= {0}
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
-            ", DateTime.UtcNow).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
+                FOR UPDATE OF Instances SKIP LOCKED
+                ", DateTime.UtcNow).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
             return null;
@@ -81,8 +81,8 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                     AND OrchestrationMessages.Queue IN ({queuesParams})
                     AND Instances.LockedUntil <= {utcNowParam}
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
-            ", parameters).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
+                FOR UPDATE OF Instances SKIP LOCKED
+                ", parameters).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
             return null;
