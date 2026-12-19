@@ -185,17 +185,62 @@ public partial class EFCoreOrchestrationService :
 
         var state = await BackoffPollingHelper.PollAsync(async () =>
         {
-            return await GetOrchestrationStateAsync(instanceId, executionId);
+            var (exists, current) = await GetOrchestrationStateIfExistsAsync(instanceId, executionId);
+
+            // Waiting for something that is gone (never existed, or purged meanwhile) would only end in a timeout
+            // that looks like "not finished yet"
+            if (!exists)
+                throw NotFound(instanceId, executionId);
+
+            return current;
         },
-        s => IsFinalExecutionStatus(s.OrchestrationStatus),
+        // Exists but no state yet: only providers without referential integrity (InMemory), between two executions
+        s => s is not null && IsFinalExecutionStatus(s.OrchestrationStatus),
         timeout,
         _options.PollingInterval,
         stoppableCancellationToken);
 
-        if (!IsFinalExecutionStatus(state.OrchestrationStatus))
-            return null;
+        return state is not null && IsFinalExecutionStatus(state.OrchestrationStatus) ? state : null;
+    }
 
-        return state;
+    private static OrchestrationInstanceNotFoundException NotFound(string instanceId, string executionId)
+    {
+        return new OrchestrationInstanceNotFoundException(
+            $"Orchestration instance '{instanceId}'{(executionId is null ? "" : $" (execution '{executionId}')")} was not found: it does not exist or was purged");
+    }
+
+    /// <summary>
+    /// Whether the instance (or the requested execution) exists, and its state when there is one.
+    /// On a database an instance always has its execution: Instances.LastExecutionId is a foreign key to Executions
+    /// (cascade), and both are written in one transaction. So there, no instance row means no state. An instance
+    /// row without an execution row only shows up on providers that have neither (InMemory), between the two
+    /// writes of a ContinueAsNew; the left join lets the wait tell that apart from an instance that is gone.
+    /// </summary>
+    private async Task<(bool Exists, OrchestrationState State)> GetOrchestrationStateIfExistsAsync(
+        string instanceId, string executionId)
+    {
+        using var dbContext = _dbContextFactory.CreateDbContext();
+
+        if (executionId is not null)
+        {
+            var requested = await dbContext.Executions
+                .Where(e => e.InstanceId == instanceId && e.ExecutionId == executionId)
+                .FirstOrDefaultAsync();
+
+            return requested is null ? (false, null) : (true, _executionMapper.MapToState(requested));
+        }
+
+        var row = await (
+            from instance in dbContext.Instances
+            where instance.InstanceId == instanceId
+            join execution in dbContext.Executions on instance.LastExecutionId equals execution.ExecutionId into executions
+            from lastExecution in executions.DefaultIfEmpty()
+            select new { Execution = lastExecution })
+            .FirstOrDefaultAsync();
+
+        return row is null
+            ? (false, null)
+            : (true, row.Execution is null ? null : _executionMapper.MapToState(row.Execution));
     }
 
     public Task<OrchestrationFeature[]> GetFeatures()
