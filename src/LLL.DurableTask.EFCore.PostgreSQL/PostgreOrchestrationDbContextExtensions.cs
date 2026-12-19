@@ -18,7 +18,7 @@ public class PostgreOrchestrationDbContextExtensions : OrchestrationDbContextExt
 
     public override async Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action)
     {
-        using var transaction = dbContext.Database.BeginTransaction(TransactionIsolationLevel);
+        using var transaction = await dbContext.Database.BeginTransactionAsync(TransactionIsolationLevel);
         await action();
 
         await transaction.CommitAsync();
@@ -45,7 +45,7 @@ public class PostgreOrchestrationDbContextExtensions : OrchestrationDbContextExt
                     AND ""Instances"".""LockedUntil"" <= {0}
                 ORDER BY ""OrchestrationMessages"".""AvailableAt""
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
+                FOR UPDATE OF ""Instances"" SKIP LOCKED
             ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
@@ -76,7 +76,7 @@ public class PostgreOrchestrationDbContextExtensions : OrchestrationDbContextExt
                     AND ""Instances"".""LockedUntil"" <= {utcNowParam}
                 ORDER BY ""OrchestrationMessages"".""AvailableAt""
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
+                FOR UPDATE OF ""Instances"" SKIP LOCKED
             ", parameters).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
