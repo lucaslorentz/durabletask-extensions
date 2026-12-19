@@ -258,8 +258,11 @@ public partial class EFCoreOrchestrationService :
         else
         {
             using var dbContext = _dbContextFactory.CreateDbContext();
-            await RewindInstanceAsync(dbContext, instanceId, reason, true, FindLastErrorOrCompletionRewindPoint);
-            await dbContext.SaveChangesAsync();
+            await _dbContextExtensions.WithinTransaction(dbContext, async () =>
+            {
+                await RewindInstanceAsync(dbContext, instanceId, reason, true, FindLastErrorOrCompletionRewindPoint);
+                await dbContext.SaveChangesAsync();
+            });
         }
     }
 
