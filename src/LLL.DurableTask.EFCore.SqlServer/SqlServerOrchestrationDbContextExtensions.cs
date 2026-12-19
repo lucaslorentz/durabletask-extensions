@@ -40,8 +40,8 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
 
         var instance = (await dbContext.Instances.FromSqlRaw(@"
                     SELECT TOP 1 Instances.*
-                    FROM OrchestrationMessages
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK)
+                    FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
+                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_Instances_InstanceId_LockedUntil))
                             ON OrchestrationMessages.InstanceId = Instances.InstanceId
                     WHERE
                         OrchestrationMessages.AvailableAt <= {0}
@@ -73,8 +73,8 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
 
         var instance = (await dbContext.Instances.FromSqlRaw($@"
                     SELECT TOP 1 Instances.*
-                    FROM OrchestrationMessages
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK)
+                    FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
+                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_Instances_InstanceId_LockedUntil))
                             ON OrchestrationMessages.InstanceId = Instances.InstanceId
                     WHERE
                         OrchestrationMessages.AvailableAt <= {utcNowParam}
@@ -99,7 +99,7 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
     {
         var message = (await dbContext.ActivityMessages.FromSqlRaw(@"
                     SELECT TOP 1 *
-                    FROM ActivityMessages WITH (UPDLOCK, READPAST, ROWLOCK)
+                    FROM ActivityMessages WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_ActivityMessages_LockedUntil_Queue))
                     WHERE LockedUntil <= {0}
                     ORDER BY LockedUntil, Id
                 ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
@@ -129,7 +129,7 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         var message = (await dbContext.ActivityMessages.FromSqlRaw($@"
                     SELECT TOP 1 *
                     FROM ActivityMessages
-                    WITH (UPDLOCK, READPAST, ROWLOCK)
+                    WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_ActivityMessages_LockedUntil_Queue))
                     WHERE Queue IN ({queuesParams})
                         AND LockedUntil <= {utcNowParam}
                     ORDER BY LockedUntil, Id
