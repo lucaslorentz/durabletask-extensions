@@ -219,7 +219,7 @@ public partial class EFCoreOrchestrationService :
             .OrderByDescending(x => x.CreatedTime)
             .ThenByDescending(x => x.InstanceId)
             .Take(query.PageSize + 1)
-            .ToArrayAsync();
+            .ToArrayAsync(cancellationToken);
 
         var pageInstances = instances
             .Take(query.PageSize)
