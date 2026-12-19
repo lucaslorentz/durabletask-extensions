@@ -267,15 +267,8 @@ public partial class EFCoreOrchestrationService :
     {
         var instance = await _dbContextExtensions.LockInstanceForUpdate(dbContext, instanceId);
 
-        var execution = await dbContext.Executions
-            .Where(e => e.ExecutionId == instance.LastExecutionId)
-            .Include(e => e.Events)
-            .SingleAsync();
-
-        var deserializedEvents = execution.Events
-            .OrderBy(e => e.SequenceNumber)
-            .Select(e => _options.DataConverter.Deserialize<HistoryEvent>(e.Content))
-            .ToArray();
+        var (execution, storedEvents) = await LoadExecutionAsync(dbContext, instance.LastExecutionId);
+        var deserializedEvents = storedEvents.Select(e => e.HistoryEvent).ToArray();
 
         var rewindPoint = findRewindPoint(deserializedEvents);
         if (rewindPoint is null)
@@ -319,7 +312,7 @@ public partial class EFCoreOrchestrationService :
         _instanceMapper.UpdateInstance(instance, rewindResult.NewRuntimeState);
 
         // Update current execution
-        execution = await SaveExecutionAsync(dbContext, rewindResult.NewRuntimeState, execution);
+        await SaveExecutionAsync(dbContext, rewindResult.NewRuntimeState, execution, storedEvents);
 
         // Rewind parents
         if (rewindParents && rewindResult.NewRuntimeState.ParentInstance is not null)

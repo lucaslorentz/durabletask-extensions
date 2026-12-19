@@ -23,6 +23,9 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
 
         builder.Property(x => x.Content).HasMaxLength(int.MaxValue).IsRequired();
 
+        // The event Content was deserialized from, kept by the orchestration session. Never part of the model
+        builder.Ignore(x => x.HistoryEvent);
+
         builder.HasIndex(x => new { x.InstanceId, x.ExecutionId, x.SequenceNumber }).IsUnique();
     }
 }

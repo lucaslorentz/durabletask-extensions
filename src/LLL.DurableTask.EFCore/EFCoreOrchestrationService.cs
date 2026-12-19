@@ -126,18 +126,9 @@ public partial class EFCoreOrchestrationService :
             if (instance is null)
                 return null;
 
-            var execution = await dbContext.Executions
-                .Where(e => e.ExecutionId == instance.LastExecutionId)
-                .Include(e => e.Events)
-                .AsNoTracking()
-                .SingleAsync();
+            var (execution, storedEvents) = await LoadExecutionAsync(dbContext, instance.LastExecutionId);
 
-            var deserializedEvents = execution.Events
-                .OrderBy(e => e.SequenceNumber)
-                .Select(e => _options.DataConverter.Deserialize<HistoryEvent>(e.Content))
-                .ToArray();
-
-            var runtimeState = new OrchestrationRuntimeState(deserializedEvents);
+            var runtimeState = new OrchestrationRuntimeState(storedEvents.Select(e => e.HistoryEvent).ToArray());
 
             var session = new EFCoreOrchestrationSession(
                 _options,
@@ -145,7 +136,10 @@ public partial class EFCoreOrchestrationService :
                 instance,
                 execution,
                 runtimeState,
-                _stopCts.Token);
+                _stopCts.Token)
+            {
+                StoredEvents = storedEvents
+            };
 
             var messages = await session.FetchNewMessagesAsync(dbContext);
 
@@ -340,6 +334,9 @@ public partial class EFCoreOrchestrationService :
         using var dbContext = _dbContextFactory.CreateDbContext();
         var session = workItem.Session as EFCoreOrchestrationSession;
 
+        Execution savedExecution = null;
+        List<Event> savedEvents = null;
+
         await _dbContextExtensions.WithinTransaction(dbContext, async () =>
         {
             dbContext.Instances.Attach(session.Instance);
@@ -410,13 +407,14 @@ public partial class EFCoreOrchestrationService :
 
             // Update current execution
             EnrichNewEventsInput(workItem.OrchestrationRuntimeState, outboundMessages, orchestratorMessages);
-            session.Execution = await SaveExecutionAsync(dbContext, workItem.OrchestrationRuntimeState, session.Execution);
+            (savedExecution, savedEvents) = await SaveExecutionAsync(
+                dbContext, workItem.OrchestrationRuntimeState, session.Execution, session.StoredEvents);
 
             // Update new execution
             if (newOrchestrationRuntimeState != workItem.OrchestrationRuntimeState)
             {
                 EnrichNewEventsInput(newOrchestrationRuntimeState, outboundMessages, orchestratorMessages);
-                session.Execution = await SaveExecutionAsync(dbContext, newOrchestrationRuntimeState);
+                (savedExecution, savedEvents) = await SaveExecutionAsync(dbContext, newOrchestrationRuntimeState);
             }
 
             try
@@ -431,6 +429,12 @@ public partial class EFCoreOrchestrationService :
 
         // DTFx schedules lock renewals from this value
         workItem.LockedUntilUtc = session.Instance.LockedUntil;
+
+        // EF adds the events it saved to Execution.Events; the session keeps them in StoredEvents instead, or the
+        // next batch would attach all of them again
+        savedExecution.Events.Clear();
+        session.Execution = savedExecution;
+        session.StoredEvents = savedEvents;
 
         session.RuntimeState = newOrchestrationRuntimeState;
         session.ClearMessages();
@@ -526,10 +530,36 @@ public partial class EFCoreOrchestrationService :
         dbContext.OrchestrationMessages.RemoveRange(pendingTimers);
     }
 
-    private async Task<Execution> SaveExecutionAsync(
+    // The stored events are not loaded as part of the execution: the session keeps them apart, each with the event
+    // it deserializes to
+    private async Task<(Execution Execution, List<Event> StoredEvents)> LoadExecutionAsync(
+        OrchestrationDbContext dbContext,
+        string executionId)
+    {
+        var execution = await dbContext.Executions
+            .AsNoTracking()
+            .SingleAsync(e => e.ExecutionId == executionId);
+
+        var storedEvents = await dbContext.Events
+            .AsNoTracking()
+            .Where(e => e.ExecutionId == executionId)
+            .OrderBy(e => e.SequenceNumber)
+            .ToListAsync();
+
+        foreach (var storedEvent in storedEvents)
+        {
+            storedEvent.HistoryEvent = _options.DataConverter.Deserialize<HistoryEvent>(storedEvent.Content);
+            storedEvent.Content = null;
+        }
+
+        return (execution, storedEvents);
+    }
+
+    private async Task<(Execution Execution, List<Event> StoredEvents)> SaveExecutionAsync(
         OrchestrationDbContext dbContext,
         OrchestrationRuntimeState runtimeState,
-        Execution existingExecution = null)
+        Execution existingExecution = null,
+        IReadOnlyList<Event> existingEvents = null)
     {
         Execution execution;
 
@@ -542,37 +572,42 @@ public partial class EFCoreOrchestrationService :
         {
             execution = existingExecution;
             dbContext.Executions.Attach(execution);
-            dbContext.Events.AttachRange(execution.Events);
             _executionMapper.UpdateExecution(execution, runtimeState);
         }
 
-        var orderedEvents = execution.Events.OrderBy(e => e.SequenceNumber).ToArray();
+        // Events that are already stored are not tracked: attaching the whole history made every batch cost
+        // as much as the history. Only events that changed (rewound or reopened history, detected by
+        // reference) are attached, to be updated.
+        var storedEvents = existingEvents is null
+            ? new List<Event>()
+            : new List<Event>(existingEvents);
+        var events = runtimeState.Events;
+        var instance = runtimeState.OrchestrationInstance;
 
-        var sequenceNumber = 0;
-        while (sequenceNumber < runtimeState.Events.Count && sequenceNumber < orderedEvents.Length)
+        for (var i = 0; i < Math.Min(events.Count, storedEvents.Count); i++)
         {
-            var historyEvent = runtimeState.Events[sequenceNumber];
-            var @event = orderedEvents[sequenceNumber];
-            _executionMapper.UpdateEvent(@event, historyEvent);
-            sequenceNumber++;
+            if (ReferenceEquals(storedEvents[i].HistoryEvent, events[i]))
+                continue;
+
+            dbContext.Events.Attach(storedEvents[i]);
+            _executionMapper.UpdateEvent(storedEvents[i], events[i]);
         }
-        while (sequenceNumber < runtimeState.Events.Count)
+
+        for (var i = storedEvents.Count; i < events.Count; i++)
         {
-            var historyEvent = runtimeState.Events[sequenceNumber];
-            var @event = _executionMapper.CreateEvent(runtimeState.OrchestrationInstance, sequenceNumber, historyEvent);
-            execution.Events.Add(@event);
+            var @event = _executionMapper.CreateEvent(instance, i, events[i]);
             dbContext.Events.Add(@event);
-            sequenceNumber++;
-        }
-        while (sequenceNumber < runtimeState.Events.Count)
-        {
-            var @event = orderedEvents[sequenceNumber];
-            execution.Events.Remove(@event);
-            dbContext.Events.Remove(@event);
-            sequenceNumber++;
+            storedEvents.Add(@event);
         }
 
-        return execution;
+        for (var i = storedEvents.Count - 1; i >= events.Count; i--)
+        {
+            dbContext.Events.Attach(storedEvents[i]);
+            dbContext.Events.Remove(storedEvents[i]);
+            storedEvents.RemoveAt(i);
+        }
+
+        return (execution, storedEvents);
     }
 
     private async Task<Instance> LockNextInstanceAsync(OrchestrationDbContext dbContext, INameVersionInfo[] orchestrations)

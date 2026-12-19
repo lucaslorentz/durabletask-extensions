@@ -80,6 +80,7 @@ public class ExecutionMapper
     public void UpdateEvent(Event @event, HistoryEvent historyEvent)
     {
         @event.Content = _options.DataConverter.Serialize(historyEvent);
+        @event.HistoryEvent = historyEvent;
     }
 
     public OrchestrationState MapToState(Execution execution)
