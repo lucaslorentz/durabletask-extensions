@@ -1,4 +1,5 @@
 ﻿using System;
+using DurableTask.Core.History;
 
 namespace LLL.DurableTask.EFCore.Entities;
 
@@ -15,4 +16,7 @@ public class Event
     public int SequenceNumber { get; set; }
 
     public string Content { get; set; }
+
+    // Not persisted
+    internal HistoryEvent HistoryEvent { get; set; }
 }

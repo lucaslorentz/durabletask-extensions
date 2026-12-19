@@ -37,6 +37,12 @@ public class EFCoreOrchestrationSession : IOrchestrationSession
 
     public Instance Instance { get; }
     public Execution Execution { get; set; }
+
+    /// <summary>
+    /// The stored events of <see cref="Execution"/>, in sequence order. Kept apart from the execution so that
+    /// EF does not track the whole history on every batch.
+    /// </summary>
+    internal List<Event> StoredEvents { get; set; } = new List<Event>();
     public OrchestrationRuntimeState RuntimeState { get; set; }
     public List<OrchestrationMessage> Messages { get; } = new List<OrchestrationMessage>();
 
