@@ -22,8 +22,15 @@ public abstract class WorkerTestBase : IAsyncLifetime
     {
         _output = output;
 
+#if NET11_0
+        var framework = "net11";
+#elif NET10_0
+        var framework = "net10";
+#endif
+
         Configuration = new ConfigurationBuilder()
             .AddJsonFile("appsettings.json", false)
+            .AddJsonFile($"appsettings.{framework}.json", false)
             .AddJsonFile("appsettings.private.json", true)
             .AddEnvironmentVariables()
             .Build();
@@ -51,7 +58,7 @@ public abstract class WorkerTestBase : IAsyncLifetime
             }).StartAsync();
     }
 
-    private void ConfigureStorage(IServiceCollection services)
+    protected virtual void ConfigureStorage(IServiceCollection services)
     {
         services.AddDurableTaskEFCoreStorage()
             .UseInMemoryDatabase(Guid.NewGuid().ToString());
