@@ -20,7 +20,7 @@ public class PostgreOrchestrationDbContextExtensions : OrchestrationDbContextExt
 
     public override async Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action)
     {
-        using var transaction = dbContext.Database.BeginTransaction(TransactionIsolationLevel);
+        using var transaction = await dbContext.Database.BeginTransactionAsync(TransactionIsolationLevel);
         await action();
 
         await transaction.CommitAsync();
