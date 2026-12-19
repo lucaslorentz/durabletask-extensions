@@ -47,8 +47,8 @@ public class PostgreOrchestrationDbContextExtensions : OrchestrationDbContextExt
                     AND ""Instances"".""LockedUntil"" <= {0}
                 ORDER BY ""OrchestrationMessages"".""AvailableAt""
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
-            ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
+                FOR UPDATE OF ""Instances"" SKIP LOCKED
+                ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
             return null;
@@ -78,8 +78,8 @@ public class PostgreOrchestrationDbContextExtensions : OrchestrationDbContextExt
                     AND ""Instances"".""LockedUntil"" <= {utcNowParam}
                 ORDER BY ""OrchestrationMessages"".""AvailableAt""
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
-            ", parameters).ToArrayAsync()).FirstOrDefault();
+                FOR UPDATE OF ""Instances"" SKIP LOCKED
+                ", parameters).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
             return null;
