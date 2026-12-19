@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Data;
 using System.Linq;
 using System.Threading.Tasks;
@@ -13,14 +13,12 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
 {
     private const IsolationLevel TransactionIsolationLevel = IsolationLevel.ReadCommitted;
 
-    public override async Task Migrate(OrchestrationDbContext dbContext)
-    {
-        await dbContext.Database.MigrateAsync();
-    }
+    public override Task Migrate(OrchestrationDbContext dbContext)
+        => dbContext.Database.MigrateAsync();
 
     public override async Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action)
     {
-        using var transaction = dbContext.Database.BeginTransaction(TransactionIsolationLevel);
+        await using var transaction = await dbContext.Database.BeginTransactionAsync(TransactionIsolationLevel);
         await action();
 
         await transaction.CommitAsync();
@@ -38,15 +36,18 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         OrchestrationDbContext dbContext,
         TimeSpan lockTimeout)
     {
+        var now = DateTime.UtcNow;
+
         var instance = (await dbContext.Instances.FromSqlRaw(@"
                     SELECT TOP 1 Instances.*
-                    FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, INDEX(IX_Instances_InstanceId_LockedUntil))
+                    FROM OrchestrationMessages
+                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK)
                             ON OrchestrationMessages.InstanceId = Instances.InstanceId
                     WHERE
                         OrchestrationMessages.AvailableAt <= {0}
                         AND Instances.LockedUntil <= {0}
-                ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
+                    ORDER BY OrchestrationMessages.AvailableAt, Instances.InstanceId
+                ", now).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
             return null;
@@ -63,19 +64,23 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         string[] queues,
         TimeSpan lockTimeout)
     {
+        if (queues.Length == 0)
+            return null;
+
         var queuesParams = string.Join(",", queues.Select((_, i) => $"{{{i}}}"));
         var utcNowParam = $"{{{queues.Length}}}";
         var parameters = queues.Cast<object>().Concat(new object[] { DateTime.UtcNow }).ToArray();
 
         var instance = (await dbContext.Instances.FromSqlRaw($@"
                     SELECT TOP 1 Instances.*
-                    FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, INDEX(IX_Instances_InstanceId_LockedUntil))
+                    FROM OrchestrationMessages
+                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK)
                             ON OrchestrationMessages.InstanceId = Instances.InstanceId
                     WHERE
                         OrchestrationMessages.AvailableAt <= {utcNowParam}
                         AND OrchestrationMessages.Queue IN ({queuesParams})
                         AND Instances.LockedUntil <= {utcNowParam}
+                    ORDER BY OrchestrationMessages.AvailableAt, Instances.InstanceId
                 ", parameters).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
@@ -92,20 +97,21 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         OrchestrationDbContext dbContext,
         TimeSpan lockTimeout)
     {
-        var instance = (await dbContext.ActivityMessages.FromSqlRaw(@"
+        var message = (await dbContext.ActivityMessages.FromSqlRaw(@"
                     SELECT TOP 1 *
-                    FROM ActivityMessages WITH (UPDLOCK, READPAST, INDEX(IX_ActivityMessages_LockedUntil_Queue))
+                    FROM ActivityMessages WITH (UPDLOCK, READPAST, ROWLOCK)
                     WHERE LockedUntil <= {0}
+                    ORDER BY LockedUntil, Id
                 ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
 
-        if (instance is null)
+        if (message is null)
             return null;
 
-        instance.LockId = Guid.NewGuid().ToString();
-        instance.LockedUntil = DateTime.UtcNow.Add(lockTimeout);
+        message.LockId = Guid.NewGuid().ToString();
+        message.LockedUntil = DateTime.UtcNow.Add(lockTimeout);
         await dbContext.SaveChangesAsync();
 
-        return instance;
+        return message;
     }
 
     public override async Task<ActivityMessage> TryLockNextActivityMessageAsync(
@@ -113,26 +119,30 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         string[] queues,
         TimeSpan lockTimeout)
     {
+        if (queues.Length == 0)
+            return null;
+
         var queuesParams = string.Join(",", queues.Select((_, i) => $"{{{i}}}"));
         var utcNowParam = $"{{{queues.Length}}}";
         var parameters = queues.Cast<object>().Concat(new object[] { DateTime.UtcNow }).ToArray();
 
-        var instance = (await dbContext.ActivityMessages.FromSqlRaw($@"
-                SELECT TOP 1 *
-                FROM ActivityMessages
-                WITH (UPDLOCK, READPAST, INDEX(IX_ActivityMessages_LockedUntil_Queue))
-                WHERE Queue IN ({queuesParams})
-                    AND LockedUntil <= {utcNowParam}
-            ", parameters).ToArrayAsync()).FirstOrDefault();
+        var message = (await dbContext.ActivityMessages.FromSqlRaw($@"
+                    SELECT TOP 1 *
+                    FROM ActivityMessages
+                    WITH (UPDLOCK, READPAST, ROWLOCK)
+                    WHERE Queue IN ({queuesParams})
+                        AND LockedUntil <= {utcNowParam}
+                    ORDER BY LockedUntil, Id
+                ", parameters).ToArrayAsync()).FirstOrDefault();
 
-        if (instance is null)
+        if (message is null)
             return null;
 
-        instance.LockId = Guid.NewGuid().ToString();
-        instance.LockedUntil = DateTime.UtcNow.Add(lockTimeout);
+        message.LockId = Guid.NewGuid().ToString();
+        message.LockedUntil = DateTime.UtcNow.Add(lockTimeout);
         await dbContext.SaveChangesAsync();
 
-        return instance;
+        return message;
     }
 
     public override async Task<int> PurgeInstanceHistoryAsync(OrchestrationDbContext dbContext, PurgeInstanceFilter filter)
@@ -156,4 +166,5 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
             );
         ", parameters);
     }
+
 }

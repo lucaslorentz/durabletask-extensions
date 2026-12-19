@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -265,7 +265,7 @@ public partial class EFCoreOrchestrationService :
 
         var lockedUntilUTC = DateTime.UtcNow.Add(_options.OrchestrationLockTimeout);
         dbContext.Instances.Attach(session.Instance);
-        session.Instance.LockedUntil = DateTime.UtcNow.Add(_options.OrchestrationLockTimeout);
+        session.Instance.LockedUntil = lockedUntilUTC;
         await dbContext.SaveChangesAsync();
 
         workItem.LockedUntilUtc = lockedUntilUTC;
@@ -473,6 +473,10 @@ public partial class EFCoreOrchestrationService :
         IDictionary<string, string> knownQueues = null,
         bool ignoreMissingInstances = false)
     {
+        if (messages.Length == 0)
+            return;
+
+        var utcNow = DateTime.UtcNow;
         var instancesGroups = messages
             .GroupBy(m => m.OrchestrationInstance.InstanceId)
             .ToArray();
@@ -497,7 +501,7 @@ public partial class EFCoreOrchestrationService :
             }
 
             var orchestrationMessages = instanceGroup
-                .Select((m, i) => _orchestrationMessageMapper.CreateOrchestrationMessageAsync(m, i, queue))
+                .Select((m, i) => _orchestrationMessageMapper.CreateOrchestrationMessageAsync(m, i, queue, utcNow))
                 .ToArray();
 
             await dbContext.OrchestrationMessages.AddRangeAsync(orchestrationMessages);
@@ -564,7 +568,7 @@ public partial class EFCoreOrchestrationService :
             dbContext.Events.Add(@event);
             sequenceNumber++;
         }
-        while (sequenceNumber < runtimeState.Events.Count)
+        while (sequenceNumber < orderedEvents.Length)
         {
             var @event = orderedEvents[sequenceNumber];
             execution.Events.Remove(@event);

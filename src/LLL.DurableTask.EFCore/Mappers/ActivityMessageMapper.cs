@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using DurableTask.Core;
 using DurableTask.Core.History;
 using LLL.DurableTask.EFCore.Entities;
@@ -29,7 +29,7 @@ public class ActivityMessageMapper
             ReplyQueue = replyQueue,
             InstanceId = message.OrchestrationInstance.InstanceId,
             Message = _options.DataConverter.Serialize(message),
-            LockedUntil = DateTime.UtcNow
+            LockedUntil = DateTime.UnixEpoch
         };
     }
 }

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -28,52 +28,81 @@ public partial class EFCoreOrchestrationService :
         return CreateTaskOrchestrationAsync(creationMessage, null);
     }
 
-    public async Task CreateTaskOrchestrationAsync(TaskMessage creationMessage, OrchestrationStatus[] dedupeStatuses)
+    public Task CreateTaskOrchestrationAsync(TaskMessage creationMessage, OrchestrationStatus[] dedupeStatuses)
     {
-        using var dbContext = _dbContextFactory.CreateDbContext();
-        var executionStartedEvent = creationMessage.Event as ExecutionStartedEvent;
+        return CreateTaskOrchestrationAsync(creationMessage, dedupeStatuses, true);
+    }
 
+    private async Task CreateTaskOrchestrationAsync(
+        TaskMessage creationMessage,
+        OrchestrationStatus[] dedupeStatuses,
+        bool retryOnConcurrentCreate)
+    {
         var instanceId = creationMessage.OrchestrationInstance.InstanceId;
-        var executionId = creationMessage.OrchestrationInstance.ExecutionId;
+        var instanceWasMissing = false;
+        var isRelational = false;
 
-        var instance = await _dbContextExtensions.LockInstanceForUpdate(dbContext, instanceId);
-
-        if (instance is not null)
+        try
         {
-            var lastExecution = await dbContext.Executions.FindAsync(instance.LastExecutionId);
+            using (var dbContext = _dbContextFactory.CreateDbContext())
+            {
+                isRelational = dbContext.Database.IsRelational();
 
-            // Dedupe dedupeStatuses silently
-            if (dedupeStatuses is not null && dedupeStatuses.Contains(lastExecution.Status))
-                return;
+                await _dbContextExtensions.WithinTransaction(dbContext, async () =>
+                {
+                    var executionStartedEvent = creationMessage.Event as ExecutionStartedEvent;
+                    var instance = await _dbContextExtensions.LockInstanceForUpdate(dbContext, instanceId);
+                    instanceWasMissing = instance is null;
 
-            // Otherwise, dedupe to avoid multile runnning instances
-            if (!IsFinalInstanceStatus(lastExecution.Status))
-                throw new OrchestrationAlreadyExistsException("Orchestration already has a running execution");
+                    if (instance is not null)
+                    {
+                        var lastExecution = await dbContext.Executions.FindAsync(instance.LastExecutionId);
+
+                        // Dedupe dedupeStatuses silently
+                        if (dedupeStatuses is not null && dedupeStatuses.Contains(lastExecution.Status))
+                            return;
+
+                        // Otherwise, dedupe to avoid multiple running instances
+                        if (!IsFinalInstanceStatus(lastExecution.Status))
+                            throw new OrchestrationAlreadyExistsException("Orchestration already has a running execution");
+                    }
+
+                    var runtimeState = new OrchestrationRuntimeState(new[] { executionStartedEvent });
+
+                    if (instance is null)
+                    {
+                        instance = _instanceMapper.CreateInstance(executionStartedEvent);
+                        await dbContext.Instances.AddAsync(instance);
+                    }
+                    else
+                    {
+                        _instanceMapper.UpdateInstance(instance, runtimeState);
+                    }
+
+                    var execution = _executionMapper.CreateExecution(runtimeState);
+                    await dbContext.Executions.AddAsync(execution);
+
+                    var knownQueues = new Dictionary<string, string>
+                    {
+                        [instance.InstanceId] = QueueMapper.ToQueue(runtimeState.Name, runtimeState.Version)
+                    };
+
+                    await SendTaskOrchestrationMessagesAsync(dbContext, new[] { creationMessage }, knownQueues);
+                    await dbContext.SaveChangesAsync();
+                });
+            }
         }
-
-        var runtimeState = new OrchestrationRuntimeState(new[] { executionStartedEvent });
-
-        if (instance is null)
+        catch (DbUpdateException) when (retryOnConcurrentCreate && instanceWasMissing && isRelational)
         {
-            instance = _instanceMapper.CreateInstance(executionStartedEvent);
-            await dbContext.Instances.AddAsync(instance);
+            // A concurrent request may have inserted the same previously-missing instance ID.
+            // Check with a fresh context after the failed transaction has been rolled back.
+            using var checkDbContext = _dbContextFactory.CreateDbContext();
+            if (!await checkDbContext.Instances.AnyAsync(i => i.InstanceId == instanceId))
+                throw;
+
+            // Re-run the normal deduplication logic against the instance created by the winner.
+            await CreateTaskOrchestrationAsync(creationMessage, dedupeStatuses, false);
         }
-        else
-        {
-            _instanceMapper.UpdateInstance(instance, runtimeState);
-        }
-
-        var execution = _executionMapper.CreateExecution(runtimeState);
-        await dbContext.Executions.AddAsync(execution);
-
-        var knownQueues = new Dictionary<string, string>
-        {
-            [instance.InstanceId] = QueueMapper.ToQueue(runtimeState.Name, runtimeState.Version)
-        };
-
-        await SendTaskOrchestrationMessagesAsync(dbContext, new[] { creationMessage }, knownQueues);
-
-        await dbContext.SaveChangesAsync();
     }
 
     public Task ForceTerminateTaskOrchestrationAsync(string instanceId, string reason)
@@ -258,8 +287,11 @@ public partial class EFCoreOrchestrationService :
         else
         {
             using var dbContext = _dbContextFactory.CreateDbContext();
-            await RewindInstanceAsync(dbContext, instanceId, reason, true, FindLastErrorOrCompletionRewindPoint);
-            await dbContext.SaveChangesAsync();
+            await _dbContextExtensions.WithinTransaction(dbContext, async () =>
+            {
+                await RewindInstanceAsync(dbContext, instanceId, reason, true, FindLastErrorOrCompletionRewindPoint);
+                await dbContext.SaveChangesAsync();
+            });
         }
     }
 

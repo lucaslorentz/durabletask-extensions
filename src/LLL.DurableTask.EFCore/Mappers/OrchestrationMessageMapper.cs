@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using DurableTask.Core;
 using DurableTask.Core.History;
 using LLL.DurableTask.EFCore.Entities;
@@ -20,6 +20,15 @@ public class OrchestrationMessageMapper
         int sequence,
         string queue)
     {
+        return CreateOrchestrationMessageAsync(message, sequence, queue, DateTime.UtcNow);
+    }
+
+    public OrchestrationMessage CreateOrchestrationMessageAsync(
+        TaskMessage message,
+        int sequence,
+        string queue,
+        DateTime utcNow)
+    {
         return new OrchestrationMessage
         {
             Id = Guid.NewGuid(),
@@ -28,7 +37,7 @@ public class OrchestrationMessageMapper
             SequenceNumber = sequence,
             AvailableAt = message.Event is TimerFiredEvent timerFiredEvent
                 ? timerFiredEvent.FireAt.ToUniversalTime()
-                : DateTime.UtcNow,
+                : utcNow,
             Queue = queue,
             Message = _options.DataConverter.Serialize(message),
         };
