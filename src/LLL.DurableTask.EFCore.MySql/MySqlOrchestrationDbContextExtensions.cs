@@ -14,10 +14,8 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
 {
     private const IsolationLevel TransactionIsolationLevel = IsolationLevel.ReadCommitted;
 
-    public override async Task Migrate(OrchestrationDbContext dbContext)
-    {
-        await dbContext.Database.MigrateAsync();
-    }
+    public override Task Migrate(OrchestrationDbContext dbContext) =>
+        dbContext.Database.MigrateAsync();
 
     public override async Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action)
     {
