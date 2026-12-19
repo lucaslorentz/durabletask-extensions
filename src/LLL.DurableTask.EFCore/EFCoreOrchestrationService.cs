@@ -4,7 +4,9 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using DurableTask.Core;
+using DurableTask.Core.Exceptions;
 using DurableTask.Core.History;
+using DurableTask.Core.Settings;
 using LLL.DurableTask.Core;
 using LLL.DurableTask.EFCore.Entities;
 using LLL.DurableTask.EFCore.Mappers;
@@ -112,8 +114,9 @@ public partial class EFCoreOrchestrationService :
         INameVersionInfo[] orchestrations,
         CancellationToken cancellationToken)
     {
-        var stoppableCancellationToken = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken, _stopCts.Token).Token;
+        using var stoppableCts = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _stopCts.Token);
+        var stoppableCancellationToken = stoppableCts.Token;
 
         return await BackoffPollingHelper.PollAsync(async () =>
         {
@@ -156,7 +159,7 @@ public partial class EFCoreOrchestrationService :
 
             await dbContext.SaveChangesAsync();
 
-            return new TaskOrchestrationWorkItem
+            var workItem = new TaskOrchestrationWorkItem
             {
                 InstanceId = instance.InstanceId,
                 LockedUntilUtc = instance.LockedUntil,
@@ -164,6 +167,10 @@ public partial class EFCoreOrchestrationService :
                 NewMessages = messages,
                 Session = session
             };
+
+            AttachTraceContext(workItem);
+
+            return workItem;
         },
         r => r is not null,
         receiveTimeout,
@@ -181,8 +188,9 @@ public partial class EFCoreOrchestrationService :
         INameVersionInfo[] activities,
         CancellationToken cancellationToken)
     {
-        var stoppableCancellationToken = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellationToken, _stopCts.Token).Token;
+        using var stoppableCts = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken, _stopCts.Token);
+        var stoppableCancellationToken = stoppableCts.Token;
 
         return await BackoffPollingHelper.PollAsync(async () =>
         {
@@ -214,7 +222,15 @@ public partial class EFCoreOrchestrationService :
             dbContext.Instances.Attach(session.Instance);
             session.Instance.LockId = null;
             session.Instance.LockedUntil = DateTime.UtcNow;
-            await dbContext.SaveChangesAsync();
+            try
+            {
+                await dbContext.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // LockId is a concurrency token: the lock was lost, and it is not ours to release anymore
+                _logger.LogWarning("Instance {InstanceId} is no longer locked by this session, not releasing it", session.Instance.InstanceId);
+            }
             session.Released = true;
         }
     }
@@ -230,7 +246,15 @@ public partial class EFCoreOrchestrationService :
         session.Instance.LockId = null;
         // TODO: Exponential backoff
         session.Instance.LockedUntil = DateTime.UtcNow.AddMinutes(1);
-        await dbContext.SaveChangesAsync();
+        try
+        {
+            await dbContext.SaveChangesAsync();
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            // LockId is a concurrency token: the lock was lost, and it is not ours to abandon anymore
+            _logger.LogWarning("Instance {InstanceId} is no longer locked by this session, not abandoning it", session.Instance.InstanceId);
+        }
         session.Released = true;
     }
 
@@ -254,8 +278,13 @@ public partial class EFCoreOrchestrationService :
 
         var activityMessage = await dbContext.ActivityMessages.FindAsync(id);
 
-        if (activityMessage.LockId != lockId)
-            throw new Exception("Lost task activity lock");
+        if (activityMessage is null || activityMessage.LockId != lockId)
+        {
+            // Nothing to abandon: the message was deleted (e.g. instance purged) or
+            // another worker owns it now
+            _logger.LogWarning("Not abandoning task activity {ActivityMessageId}: message no longer exists or its lock was lost", id);
+            return;
+        }
 
         activityMessage.LockId = null;
         activityMessage.LockedUntil = DateTime.UtcNow;
@@ -269,10 +298,10 @@ public partial class EFCoreOrchestrationService :
 
         var activityMessage = await dbContext.ActivityMessages.FindAsync(id);
 
-        if (activityMessage.LockId != lockId)
+        if (activityMessage is null || activityMessage.LockId != lockId)
             throw new Exception("Lost task activity lock");
 
-        var lockedUntilUTC = DateTime.UtcNow.Add(_options.ActivtyLockTimeout);
+        var lockedUntilUTC = DateTime.UtcNow.Add(_options.ActivityLockTimeout);
         activityMessage.LockedUntil = lockedUntilUTC;
         await dbContext.SaveChangesAsync();
 
@@ -348,14 +377,36 @@ public partial class EFCoreOrchestrationService :
                 .Concat(continuedAsNewMessage is not null ? new[] { continuedAsNewMessage } : Enumerable.Empty<TaskMessage>())
                 .ToArray();
 
-            await SendTaskOrchestrationMessagesAsync(dbContext, allOrchestrationMessages, knownQueues);
+            await SendTaskOrchestrationMessagesAsync(dbContext, allOrchestrationMessages, knownQueues, ignoreMissingInstances: true);
 
             // Remove executed messages
             dbContext.AttachRange(session.Messages);
             dbContext.OrchestrationMessages.RemoveRange(session.Messages);
 
+            // Cancel the execution's pending timers when it finishes, so they don't
+            // linger in the queue (e.g. an unfired timeout from a Task.WhenAny) or
+            // fire against an already-finished orchestration. ContinuedAsNew/Suspended
+            // are excluded: those executions can still run.
+            var completedRuntimeState = workItem.OrchestrationRuntimeState;
+            if (completedRuntimeState.OrchestrationStatus is OrchestrationStatus.Completed
+                or OrchestrationStatus.Failed
+                or OrchestrationStatus.Terminated
+                or OrchestrationStatus.Canceled)
+            {
+                await CancelPendingTimersAsync(
+                    dbContext,
+                    completedRuntimeState.OrchestrationInstance.InstanceId,
+                    completedRuntimeState.OrchestrationInstance.ExecutionId,
+                    session.Messages.Select(m => m.Id).ToArray());
+            }
+
             // Update instance
             _instanceMapper.UpdateInstance(session.Instance, newOrchestrationRuntimeState);
+
+            // Extended sessions keep processing batches of the same instance, and DTFx only renews the lock
+            // while a batch runs. Extend it here, so it does not expire between batches. The update is
+            // conditional on LockId (concurrency token), so a session that lost its lock cannot checkpoint.
+            session.Instance.LockedUntil = DateTime.UtcNow.Add(_options.OrchestrationLockTimeout);
 
             // Update current execution
             EnrichNewEventsInput(workItem.OrchestrationRuntimeState, outboundMessages, orchestratorMessages);
@@ -368,8 +419,18 @@ public partial class EFCoreOrchestrationService :
                 session.Execution = await SaveExecutionAsync(dbContext, newOrchestrationRuntimeState);
             }
 
-            await dbContext.SaveChangesAsync();
+            try
+            {
+                await dbContext.SaveChangesAsync();
+            }
+            catch (DbUpdateConcurrencyException e)
+            {
+                throw new SessionAbortedException($"Lost the lock for instance '{session.Instance.InstanceId}'.", e);
+            }
         });
+
+        // DTFx schedules lock renewals from this value
+        workItem.LockedUntilUtc = session.Instance.LockedUntil;
 
         session.RuntimeState = newOrchestrationRuntimeState;
         session.ClearMessages();
@@ -383,7 +444,15 @@ public partial class EFCoreOrchestrationService :
             var (id, lockId, orchestrationQueue) = ParseTaskActivityWorkItemId(workItem.Id);
 
             var activityMessage = await dbContext.ActivityMessages
-                .FirstAsync(w => w.Id == id && w.LockId == lockId);
+                .FirstOrDefaultAsync(w => w.Id == id && w.LockId == lockId);
+
+            if (activityMessage is null)
+            {
+                // The message was deleted (e.g. instance purged) or another worker owns it now,
+                // so there is nothing to complete. Throwing would only delay this dispatcher.
+                _logger.LogWarning("Dropping result of task activity {ActivityMessageId}: message no longer exists or its lock was lost", id);
+                return;
+            }
 
             dbContext.ActivityMessages.Remove(activityMessage);
 
@@ -392,7 +461,7 @@ public partial class EFCoreOrchestrationService :
                 [workItem.TaskMessage.OrchestrationInstance.InstanceId] = orchestrationQueue
             };
 
-            await SendTaskOrchestrationMessagesAsync(dbContext, new[] { responseMessage }, knownQueues);
+            await SendTaskOrchestrationMessagesAsync(dbContext, new[] { responseMessage }, knownQueues, ignoreMissingInstances: true);
 
             await dbContext.SaveChangesAsync();
         });
@@ -401,7 +470,8 @@ public partial class EFCoreOrchestrationService :
     private async Task SendTaskOrchestrationMessagesAsync(
         OrchestrationDbContext dbContext,
         TaskMessage[] messages,
-        IDictionary<string, string> knownQueues = null)
+        IDictionary<string, string> knownQueues = null,
+        bool ignoreMissingInstances = false)
     {
         var instancesGroups = messages
             .GroupBy(m => m.OrchestrationInstance.InstanceId)
@@ -414,7 +484,14 @@ public partial class EFCoreOrchestrationService :
                 var instance = await dbContext.Instances.FindAsync(instanceGroup.Key);
 
                 if (instance is null)
-                    throw new Exception($"Instance {instanceGroup.Key} not found");
+                {
+                    if (!ignoreMissingInstances)
+                        throw new Exception($"Instance {instanceGroup.Key} not found");
+
+                    // Failing here would roll back the whole work item and retry it forever
+                    _logger.LogWarning("Dropping {MessageCount} message(s) to instance {InstanceId}: instance not found", instanceGroup.Count(), instanceGroup.Key);
+                    continue;
+                }
 
                 queue = instance.LastQueue;
             }
@@ -425,6 +502,28 @@ public partial class EFCoreOrchestrationService :
 
             await dbContext.OrchestrationMessages.AddRangeAsync(orchestrationMessages);
         }
+    }
+
+    private async Task CancelPendingTimersAsync(
+        OrchestrationDbContext dbContext,
+        string instanceId,
+        string executionId,
+        IReadOnlyCollection<Guid> consumedMessageIds)
+    {
+        // Runs under the instance lock (Complete owns the instance), so no skip-locked
+        // is needed. Match timers by event type, not by AvailableAt, so a timer that
+        // became due between the last fetch and now is included too. Exclude the
+        // messages already read/processed in this work item (they are deleted
+        // separately) so the query only returns still-pending messages.
+        var pendingTimers = (await dbContext.OrchestrationMessages
+            .Where(m => m.InstanceId == instanceId
+                && m.ExecutionId == executionId
+                && !consumedMessageIds.Contains(m.Id))
+            .ToListAsync())
+            .Where(m => _options.DataConverter.Deserialize<TaskMessage>(m.Message).Event is TimerFiredEvent)
+            .ToList();
+
+        dbContext.OrchestrationMessages.RemoveRange(pendingTimers);
     }
 
     private async Task<Execution> SaveExecutionAsync(
@@ -496,23 +595,38 @@ public partial class EFCoreOrchestrationService :
 
     private async Task<ActivityMessage> LockActivityMessage(OrchestrationDbContext dbContext, INameVersionInfo[] activities)
     {
-        var lockId = Guid.NewGuid().ToString();
-        var lockUntilUtc = DateTime.UtcNow.Add(_options.OrchestrationLockTimeout);
-
         if (activities is null)
             return await _dbContextExtensions.WithinTransaction(dbContext,
-                () => _dbContextExtensions.TryLockNextActivityMessageAsync(dbContext, _options.OrchestrationLockTimeout));
+                () => _dbContextExtensions.TryLockNextActivityMessageAsync(dbContext, _options.ActivityLockTimeout));
 
         var queues = activities
             .Select(QueueMapper.ToQueue)
             .ToArray();
 
         var activityMessage = await _dbContextExtensions.WithinTransaction(dbContext,
-            () => _dbContextExtensions.TryLockNextActivityMessageAsync(dbContext, queues, _options.OrchestrationLockTimeout));
+            () => _dbContextExtensions.TryLockNextActivityMessageAsync(dbContext, queues, _options.ActivityLockTimeout));
         if (activityMessage is not null)
             return activityMessage;
 
         return null;
+    }
+
+    // When distributed tracing is enabled, DurableTask.Core's TaskOrchestrationDispatcher
+    // reads CorrelationTraceContext.Current (seeded from workItem.TraceContext) and
+    // dereferences it unconditionally (e.g. ExecutionStartedEvent.Correlation =
+    // CorrelationTraceContext.Current.SerializableTraceContext). A backend that leaves
+    // TraceContext null makes the dispatcher throw a NullReferenceException, which aborts
+    // the work item and retries it forever. Mirror the reference backends by restoring the
+    // trace context from the ExecutionStartedEvent's correlation payload (Restore returns a
+    // valid empty context when there is none). Guarded so the tracing-off path stays
+    // zero-overhead.
+    private static void AttachTraceContext(TaskOrchestrationWorkItem workItem)
+    {
+        if (!CorrelationSettings.Current.EnableDistributedTracing)
+            return;
+
+        var correlation = workItem.OrchestrationRuntimeState?.ExecutionStartedEvent?.Correlation;
+        workItem.TraceContext = TraceContextBase.Restore(correlation);
     }
 
     private static string CreateTaskActivityWorkItemId(Guid id, string lockId, string replyQueue)

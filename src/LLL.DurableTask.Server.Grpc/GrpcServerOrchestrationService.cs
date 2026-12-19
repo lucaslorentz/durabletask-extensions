@@ -112,7 +112,9 @@ public class GrpcServerOrchestrationService : OrchestrationServiceBase
 
         var response = new GetOrchestrationInstanceStateResponse
         {
-            States = { states.Select(s => _options.DataConverter.Serialize(s)) }
+            // Some storage clients (e.g. Azure Storage) return a list containing a single
+            // null entry when the instance is not found; protobuf rejects null items.
+            States = { states.Where(s => s is not null).Select(_options.DataConverter.Serialize) }
         };
 
         return response;

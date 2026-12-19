@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net10.0;net9.0;net8.0</TargetFrameworks>
+    <TargetFrameworks>net10.0;net11.0</TargetFrameworks>
     <GenerateEmbeddedFilesManifest>true</GenerateEmbeddedFilesManifest>
     <SpaRoot>app\</SpaRoot>
     <DefaultItemExcludes>$(DefaultItemExcludes);$(SpaRoot)node_modules\**</DefaultItemExcludes>
@@ -22,20 +22,16 @@
     </ItemGroup>
   </Target>
 
+  <ItemGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="11.*" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.0.5" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TargetFramework)' == 'net9.0'">
-    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="9.0.14" />
-  </ItemGroup>
-
-  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
-    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="8.0.25" />
+    <PackageReference Include="Microsoft.Extensions.FileProviders.Embedded" Version="10.*" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.201" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.SourceLink.GitHub" Version="10.0.404" PrivateAssets="all" />
   </ItemGroup>
 
   <ItemGroup>
@@ -69,7 +65,7 @@
   <!--
     pnpm build runs before DispatchToInnerBuilds (outer build, TargetFramework is empty)
     to avoid parallel builds across TFMs racing on the shared app/build directory.
-    The !Exists check is a fallback for single-TFM builds (e.g. dotnet build -f net9.0)
+    The !Exists check is a fallback for single-TFM builds (e.g. dotnet build -f net11.0)
     where DispatchToInnerBuilds is not invoked.
   -->
   <Target Name="PnpmBuild" BeforeTargets="DispatchToInnerBuilds;SpaEmbedResources" Condition="'$(TargetFramework)' == '' or !Exists('$(SpaRoot)build/index.html')" Inputs="@(SpaInputFiles)" Outputs="$(SpaRoot)build/index.html">

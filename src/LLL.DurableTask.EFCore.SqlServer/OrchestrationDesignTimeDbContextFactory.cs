@@ -10,7 +10,7 @@ public class OrchestrationDesignTimeDbContextFactory : IDesignTimeDbContextFacto
     public OrchestrationDbContext CreateDbContext(string[] args)
     {
         var builder = new DbContextOptionsBuilder<OrchestrationDbContext>();
-        builder.UseSqlServer("server=localhost;database=durabletask;user=sa;password=P1ssw0rd;Encrypt=false", sqlServerOptions =>
+        builder.UseSqlServer("server=localhost;database=durabletask;user=sa;password=P1ssw0rd;TrustServerCertificate=True", sqlServerOptions =>
         {
             var assemblyName = typeof(OrchestrationDesignTimeDbContextFactory).Assembly.GetName().Name;
             sqlServerOptions.MigrationsAssembly(assemblyName);

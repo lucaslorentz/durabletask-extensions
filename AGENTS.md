@@ -1,9 +1,13 @@
-# Claude Code Instructions
+# Agent Instructions
+
+## Language
+
+English for everything: code, commits, PR titles/bodies, issue/PR comments, and docs.
 
 ## Project Overview
 
 This is a .NET library (NuGet packages) extending Azure Durable Task Framework.
-Multi-target: net10.0, net9.0, net8.0. Frontend: React 18 + MUI 5 + TypeScript + Vite.
+Multi-target: net10.0, net11.0. Frontend: React 18 + MUI 5 + TypeScript + Vite.
 
 ## Development Workflow
 
@@ -23,14 +27,14 @@ Must pass with **0 warnings and 0 errors**.
 dotnet test --filter "FullyQualifiedName~InMemory" --no-build
 ```
 
-InMemory tests run without Docker. All 3 TFMs (net10.0, net9.0, net8.0) must pass.
+InMemory tests run without Docker. All 3 TFMs (net10.0, net11.0) must pass.
 
 ### 3. UI Smoke Test via Aspire
 
 Start all services at once using the Aspire AppHost:
 
 ```bash
-dotnet run --project samples/AppHost/AppHost.csproj
+aspire run
 ```
 
 This starts: Server, Api, Ui, OrchestrationWorker, CarWorker, FlightWorker, HotelWorker, BpmnWorker.
@@ -55,9 +59,11 @@ Only commit after all steps above pass successfully.
 
 Since src/ projects are **published NuGet libraries**:
 
-- **Microsoft.Extensions.\*** and **Microsoft.EntityFrameworkCore.\*** must stay at the **minimum
-  compatible version** for each TFM (e.g., 10.0.0 not 10.0.3 for net10.0). This maximizes
-  compatibility for consumers.
+- **Framework packages** (Microsoft.Extensions.\*, Microsoft.EntityFrameworkCore.\*, and the
+  per-TFM EF providers) are referenced **per target framework**: a conditional `<ItemGroup>`
+  for each TFM, using a **major-version wildcard** matching the TFM (`10.*` for net10.0,
+  `11.*` for net11.0). This keeps references within the target's framework band (no
+  cross-major pins) while still floating to the latest patch version.
 - **Non-framework packages** (DurableTask.Core, gRPC, Protobuf, SourceLink, etc.) should be
   updated to latest stable versions.
 - **Test, sample, and benchmark projects** (not published) can use latest versions freely.
@@ -77,7 +83,7 @@ pnpm install
 pnpm build
 
 # Run all samples via Aspire
-dotnet run --project samples/AppHost/AppHost.csproj
+aspire run
 ```
 
 ## CI/CD

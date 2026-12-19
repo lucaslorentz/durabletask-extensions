@@ -11,9 +11,9 @@ public class ServiceProviderOrchestrationMiddleware
 {
     public async Task Execute(DispatchMiddlewareContext context, Func<Task> next)
     {
-        var orchestrationInstance = context.GetProperty<OrchestrationInstance>();
+        var workItem = context.GetProperty<TaskOrchestrationWorkItem>();
 
-        var serviceScope = WorkerOrchestrationService.OrchestrationsServiceScopes[orchestrationInstance.InstanceId];
+        var serviceScope = WorkerOrchestrationService.GetServiceScope(workItem);
 
         context.SetProperty(serviceScope.ServiceProvider);
 

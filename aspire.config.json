@@ -1,0 +1,5 @@
+{
+    "appHost": {
+        "path": "samples/AppHost/AppHost.csproj"
+    }
+}

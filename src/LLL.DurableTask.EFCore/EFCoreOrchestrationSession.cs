@@ -62,8 +62,11 @@ public class EFCoreOrchestrationSession : IOrchestrationSession
         OrchestrationDbContext dbContext,
         CancellationToken cancellationToken = default)
     {
+        // A variable, not DateTime.UtcNow inside the query: EF translates that to the database clock, while
+        // AvailableAt is stamped with the application clock (the lock queries also send the application time)
+        var utcNow = DateTime.UtcNow;
         var newDbMessages = await dbContext.OrchestrationMessages
-            .Where(w => w.AvailableAt <= DateTime.UtcNow
+            .Where(w => w.AvailableAt <= utcNow
                 && w.InstanceId == Instance.InstanceId
                 && w.Instance.LockId == Instance.LockId // Ensure we still own the lock
                 && !Messages.Contains(w))
@@ -129,5 +132,10 @@ public class EFCoreOrchestrationSession : IOrchestrationSession
     public void ClearMessages()
     {
         Messages.Clear();
+    }
+
+    public Task EndSessionAsync()
+    {
+        return Task.CompletedTask;
     }
 }
