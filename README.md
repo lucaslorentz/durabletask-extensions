@@ -62,7 +62,8 @@ The following table compares the EFCore storage providers from this project.
 
 ¹ Supported via EFCore database provider configuration (e.g. Azure AD / Entra ID tokens). Not built into this project directly.
 
-[ms-compare]: https://learn.microsoft.com/en-us/azure/durable-task/common/durable-task-storage-providers?pivots=durable-functions#compare-storage-providers[efcore-features]: src/LLL.DurableTask.EFCore/README.md#features
+[ms-compare]: https://learn.microsoft.com/en-us/azure/durable-task/common/durable-task-storage-providers?pivots=durable-functions#compare-storage-providers
+[efcore-features]: src/LLL.DurableTask.EFCore/README.md#features
 
 ### Performance Benchmarks
 
