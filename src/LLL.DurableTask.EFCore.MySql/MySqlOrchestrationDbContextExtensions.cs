@@ -48,7 +48,9 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                 WHERE
                     OrchestrationMessages.AvailableAt <= {0}
                     AND Instances.LockedUntil <= {0}
-                ORDER BY OrchestrationMessages.AvailableAt, Instances.InstanceId
+                ORDER BY OrchestrationMessages.AvailableAt,
+                    OrchestrationMessages.Queue,
+                    OrchestrationMessages.InstanceId
                 LIMIT 1
                 FOR UPDATE OF Instances SKIP LOCKED
             ", now).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
@@ -84,7 +86,9 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                     OrchestrationMessages.AvailableAt <= {utcNowParam}
                     AND OrchestrationMessages.Queue IN ({queuesParams})
                     AND Instances.LockedUntil <= {utcNowParam}
-                ORDER BY OrchestrationMessages.AvailableAt, Instances.InstanceId
+                ORDER BY OrchestrationMessages.AvailableAt,
+                    OrchestrationMessages.Queue,
+                    OrchestrationMessages.InstanceId
                 LIMIT 1
                 FOR UPDATE OF Instances SKIP LOCKED
             ", parameters).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
@@ -107,7 +111,7 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                 SELECT *
                 FROM ActivityMessages FORCE INDEX(IX_ActivityMessages_LockedUntil_Queue)
                 WHERE LockedUntil <= {0}
-                ORDER BY LockedUntil, Id
+                ORDER BY LockedUntil, Queue, Id
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
             ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
@@ -138,7 +142,7 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                 SELECT * FROM ActivityMessages FORCE INDEX(IX_ActivityMessages_LockedUntil_Queue)
                 WHERE Queue IN ({queuesParams})
                     AND LockedUntil <= {utcNowParam}
-                ORDER BY LockedUntil, Id
+                ORDER BY LockedUntil, Queue, Id
                 LIMIT 1
                 FOR UPDATE SKIP LOCKED
             ", parameters).ToArrayAsync()).FirstOrDefault();
@@ -193,5 +197,4 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
             );
         ", parameters);
     }
-
 }
