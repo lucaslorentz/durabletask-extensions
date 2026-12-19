@@ -38,15 +38,29 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
     {
         var now = DateTime.UtcNow;
 
+        // Two-step locking, correct regardless of the plan the optimizer picks:
+        // 1. The candidate subquery selects up to 1000 pending instance IDs in priority order WITHOUT
+        //    taking any locks (a full sort of candidates is fine - it locks nothing).
+        // 2. CROSS APPLY forces the join order: candidates are probed one by one and the first row that
+        //    can be locked is locked and returned; locked rows are skipped via READPAST. TOP 1 therefore
+        //    terminates early and at most one instance row is locked by this query.
+        // A single SELECT ... JOIN with UPDLOCK is not safe: with a Sort-based plan SQL Server UPDLOCKs
+        // every unlocked candidate instance before returning TOP 1, which blocks other workers
+        // (and nested transactions) until this transaction commits.
         var instance = (await dbContext.Instances.FromSqlRaw(@"
-                    SELECT TOP 1 Instances.*
-                    FROM OrchestrationMessages
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK)
-                            ON OrchestrationMessages.InstanceId = Instances.InstanceId
-                    WHERE
-                        OrchestrationMessages.AvailableAt <= {0}
-                        AND Instances.LockedUntil <= {0}
-                    ORDER BY OrchestrationMessages.AvailableAt, Instances.InstanceId
+                    SELECT TOP 1 LockedInstance.*
+                    FROM (
+                        SELECT TOP 1000 OrchestrationMessages.InstanceId
+                        FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
+                            WHERE OrchestrationMessages.AvailableAt <= {0}
+                            ORDER BY OrchestrationMessages.AvailableAt, OrchestrationMessages.InstanceId
+                    ) AS Candidates
+                    CROSS APPLY (
+                        SELECT Instances.*
+                        FROM Instances WITH (UPDLOCK, READPAST, ROWLOCK)
+                            WHERE Instances.InstanceId = Candidates.InstanceId
+                                AND Instances.LockedUntil <= {0}
+                    ) AS LockedInstance
                 ", now).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
@@ -71,16 +85,23 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         var utcNowParam = $"{{{queues.Length}}}";
         var parameters = queues.Cast<object>().Concat(new object[] { DateTime.UtcNow }).ToArray();
 
+        // See the comment on TryLockNextInstanceAsync: candidate selection is lock-free, and
+        // CROSS APPLY locks at most one instance row (the first lockable candidate).
         var instance = (await dbContext.Instances.FromSqlRaw($@"
-                    SELECT TOP 1 Instances.*
-                    FROM OrchestrationMessages
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK)
-                            ON OrchestrationMessages.InstanceId = Instances.InstanceId
-                    WHERE
-                        OrchestrationMessages.AvailableAt <= {utcNowParam}
-                        AND OrchestrationMessages.Queue IN ({queuesParams})
-                        AND Instances.LockedUntil <= {utcNowParam}
-                    ORDER BY OrchestrationMessages.AvailableAt, Instances.InstanceId
+                    SELECT TOP 1 LockedInstance.*
+                    FROM (
+                        SELECT TOP 1000 OrchestrationMessages.InstanceId
+                        FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
+                            WHERE OrchestrationMessages.AvailableAt <= {utcNowParam}
+                                AND OrchestrationMessages.Queue IN ({queuesParams})
+                            ORDER BY OrchestrationMessages.AvailableAt, OrchestrationMessages.InstanceId
+                    ) AS Candidates
+                    CROSS APPLY (
+                        SELECT Instances.*
+                        FROM Instances WITH (UPDLOCK, READPAST, ROWLOCK)
+                            WHERE Instances.InstanceId = Candidates.InstanceId
+                                AND Instances.LockedUntil <= {utcNowParam}
+                    ) AS LockedInstance
                 ", parameters).ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
