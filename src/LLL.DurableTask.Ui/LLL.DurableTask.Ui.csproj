@@ -59,7 +59,10 @@
   </Target>
 
   <ItemGroup>
-    <SpaInputFiles Include="$(SpaRoot)**" Exclude="$(SpaRoot)node_modules\**;$(SpaRoot)build\**" />
+    <!-- Only what the SPA build reads. Everything else under app/ (e2e tests, test-results created by
+         Playwright, node_modules) is not an input: a new file there made PnpmBuild run again in the middle of
+         the build, deleting app/build while other projects were embedding it (CS1566) -->
+    <SpaInputFiles Include="$(SpaRoot)src\**;$(SpaRoot)public\**;$(SpaRoot)index.html;$(SpaRoot)package.json;$(SpaRoot)pnpm-lock.yaml;$(SpaRoot)pnpm-workspace.yaml;$(SpaRoot)tsconfig.json;$(SpaRoot)vite.config.ts" />
   </ItemGroup>
 
   <!--
