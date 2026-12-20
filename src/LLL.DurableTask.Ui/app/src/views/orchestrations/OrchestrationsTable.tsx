@@ -1,7 +1,7 @@
-import { Delete, Replay, Stop } from "@mui/icons-material";
+import { Clear, Delete, Replay, Stop } from "@mui/icons-material";
 import { LoadingButton } from "@mui/lab";
 import {
-  Box, Checkbox, Chip, Link, Paper, Stack, Table, TableBody, TableCell,
+  Box, Button, Checkbox, Chip, Link, Paper, Stack, Table, TableBody, TableCell,
   TableContainer, TableHead, TableRow, Toolbar, Typography, useMediaQuery,
 } from "@mui/material";
 import { useConfirm } from "material-ui-confirm";
@@ -17,6 +17,8 @@ const CHIP_COLORS: Record<OrchestrationStatus, "default" | "info" | "success" | 
   Pending: "default", Running: "info", Completed: "success", ContinuedAsNew: "primary",
   Failed: "error", Canceled: "default", Terminated: "warning",
 };
+
+const HEADERS = ["InstanceId", "ExecutionId", "Name", "Status", "CreatedTime", "LastUpdatedTime"];
 
 interface Props {
   result: OrchestrationsResponse | undefined;
@@ -61,6 +63,9 @@ export function OrchestrationsTable({ result, onAction }: Props) {
     run: (id: string, reason?: string) => Promise<void>;
   }>;
 
+  const canSelect = actions.length > 0;
+  const clearSelection = () => setSelected(new Set());
+
   const toggle = (id?: string) =>
     setSelected((prev) => {
       if (!id) return allSelected ? new Set() : new Set(ids);
@@ -68,6 +73,17 @@ export function OrchestrationsTable({ result, onAction }: Props) {
       next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
+
+  const rowCheckbox = (id?: string) =>
+    canSelect && (
+      <Checkbox
+        size={isMobile ? "small" : "medium"}
+        checked={id ? selected.has(id) : allSelected}
+        indeterminate={!id && selectedIds.length > 0 && !allSelected}
+        onChange={() => toggle(id)}
+        slotProps={!id ? { input: { "aria-label": "Select all orchestrations" } } : undefined}
+      />
+    );
 
   const execute = async (label: string, run: (id: string, reason?: string) => Promise<void>, reason?: string) => {
     const batch = [...selectedIds];
@@ -78,7 +94,7 @@ export function OrchestrationsTable({ result, onAction }: Props) {
     }
     setLoading(null);
     enqueueSnackbar(`${label}: ${ok} succeeded${fail ? `, ${fail} failed` : ""}`, { variant: fail ? "warning" : "success" });
-    setSelected(new Set());
+    clearSelection();
     onAction?.();
   };
 
@@ -88,17 +104,19 @@ export function OrchestrationsTable({ result, onAction }: Props) {
     if (confirmed) await execute(act.label, act.run);
   };
 
-  const renderMeta = (o: OrchestrationState) => {
+  const renderRow = (o: OrchestrationState) => {
     const { instanceId, executionId } = o.orchestrationInstance;
     const color = CHIP_COLORS[o.orchestrationStatus] ?? "default";
     const tags = showTags && o.tags ? Object.entries(o.tags) : [];
     return {
-      instanceId, executionId, tags,
+      instanceId,
+      checked: selected.has(instanceId),
       chip: <Chip size="small" label={o.orchestrationStatus} color={color} variant={color === "default" ? "outlined" : "filled"} />,
       instanceLink: <Link component={RouterLink} to={`/orchestrations/${encodeURIComponent(instanceId)}`} underline="hover">{instanceId}</Link>,
       execNode: showExecLink
         ? <Link component={RouterLink} to={`/orchestrations/${encodeURIComponent(instanceId)}/${encodeURIComponent(executionId)}`} underline="hover">{executionId}</Link>
         : executionId,
+      tagChips: tags.length > 0 && tags.map(([k, v]) => <Chip key={k} size="small" variant={isMobile ? "outlined" : "filled"} label={`${k}: ${v}`} />),
     };
   };
 
@@ -117,20 +135,30 @@ export function OrchestrationsTable({ result, onAction }: Props) {
                 {act.label}
               </LoadingButton>
             ))}
+            <Button size="small" color="inherit" startIcon={<Clear />} disabled={loading !== null} onClick={clearSelection}>
+              Clear
+            </Button>
           </Stack>
         </Toolbar>
       )}
 
       {isMobile ? (
         <Stack spacing={1} sx={{ p: 1.5 }}>
+          {canSelect && rows.length > 0 && (
+            <Stack direction="row" spacing={1} sx={{ alignItems: "center", px: 0.5 }}>
+              {rowCheckbox()}
+              <Typography variant="body2" color="text.secondary">
+                {selectedIds.length > 0 ? `${selectedIds.length} of ${ids.length} selected` : `Select all (${ids.length})`}
+              </Typography>
+            </Stack>
+          )}
           {rows.map((o) => {
-            const m = renderMeta(o);
-            const checked = selected.has(m.instanceId);
+            const m = renderRow(o);
             return (
-              <Paper key={m.instanceId} variant="outlined" sx={{ p: 1.5, bgcolor: checked ? "action.selected" : "background.default" }}>
+              <Paper key={m.instanceId} variant="outlined" sx={{ p: 1.5, bgcolor: m.checked ? "action.selected" : "background.default" }}>
                 <Stack spacing={1}>
                   <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
-                    {actions.length > 0 && <Checkbox size="small" checked={checked} onChange={() => toggle(m.instanceId)} />}
+                    {rowCheckbox(m.instanceId)}
                     <Box sx={{ fontWeight: 600, fontSize: "1rem", wordBreak: "break-all", flex: "1 1 auto", minWidth: 0 }}>{m.instanceLink}</Box>
                     {m.chip}
                   </Stack>
@@ -140,11 +168,7 @@ export function OrchestrationsTable({ result, onAction }: Props) {
                     <Typography variant="body2">Updated: {formatDateTime(o.lastUpdatedTime)}</Typography>
                   </Stack>
                   <Typography variant="body2" sx={{ wordBreak: "break-all" }}>Execution: {m.execNode}</Typography>
-                  {m.tags.length > 0 && (
-                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
-                      {m.tags.map(([k, v]) => <Chip key={k} size="small" variant="outlined" label={`${k}: ${v}`} />)}
-                    </Box>
-                  )}
+                  {m.tagChips && <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>{m.tagChips}</Box>}
                 </Stack>
               </Paper>
             );
@@ -155,36 +179,23 @@ export function OrchestrationsTable({ result, onAction }: Props) {
           <Table sx={{ tableLayout: "fixed", wordBreak: "break-word", minWidth: 760 }}>
             <TableHead>
               <TableRow>
-                {actions.length > 0 && (
-                  <TableCell padding="checkbox">
-                    <Checkbox indeterminate={selectedIds.length > 0 && !allSelected} checked={allSelected} onChange={() => toggle()} />
-                  </TableCell>
-                )}
-                {["InstanceId", "ExecutionId", "Name", "Status", "CreatedTime", "LastUpdatedTime", ...(showTags ? ["Tags"] : [])].map((h) => (
-                  <TableCell key={h}>{h}</TableCell>
-                ))}
+                {canSelect && <TableCell padding="checkbox">{rowCheckbox()}</TableCell>}
+                {[...HEADERS, ...(showTags ? ["Tags"] : [])].map((h) => <TableCell key={h}>{h}</TableCell>)}
               </TableRow>
             </TableHead>
             <TableBody>
               {rows.map((o) => {
-                const m = renderMeta(o);
-                const checked = selected.has(m.instanceId);
+                const m = renderRow(o);
                 return (
-                  <TableRow key={m.instanceId} selected={checked}>
-                    {actions.length > 0 && <TableCell padding="checkbox"><Checkbox checked={checked} onChange={() => toggle(m.instanceId)} /></TableCell>}
+                  <TableRow key={m.instanceId} selected={m.checked}>
+                    {canSelect && <TableCell padding="checkbox">{rowCheckbox(m.instanceId)}</TableCell>}
                     <TableCell>{m.instanceLink}</TableCell>
                     <TableCell>{m.execNode}</TableCell>
                     <TableCell>{o.name}</TableCell>
                     <TableCell>{m.chip}</TableCell>
                     <TableCell>{formatDateTime(o.createdTime)}</TableCell>
                     <TableCell>{formatDateTime(o.lastUpdatedTime)}</TableCell>
-                    {showTags && (
-                      <TableCell padding="none">
-                        <Box sx={{ display: "flex", flexWrap: "wrap", mx: 1.5, gap: 0.5 }}>
-                          {m.tags.map(([k, v]) => <Chip key={k} size="small" label={`${k}: ${v}`} />)}
-                        </Box>
-                      </TableCell>
-                    )}
+                    {showTags && <TableCell padding="none"><Box sx={{ display: "flex", flexWrap: "wrap", mx: 1.5, gap: 0.5 }}>{m.tagChips}</Box></TableCell>}
                   </TableRow>
                 );
               })}
