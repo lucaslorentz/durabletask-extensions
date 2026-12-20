@@ -45,11 +45,11 @@ export function OrchestrationsTable({ result, onAction }: Props) {
 
   const actions = [
     api.isAuthorized("OrchestrationsTerminate") && {
-      label: "Terminate", icon: <Stop />, needsReason: true, color: undefined as const,
+      label: "Terminate", icon: <Stop />, needsReason: true,
       run: (id: string, reason?: string) => api.terminateOrchestration(id, { reason: reason! }),
     },
     api.hasFeature("Rewind") && api.isAuthorized("OrchestrationsRewind") && {
-      label: "Rewind", icon: <Replay />, needsReason: true, color: undefined as const,
+      label: "Rewind", icon: <Replay />, needsReason: true,
       run: (id: string, reason?: string) => api.rewindOrchestration(id, { reason: reason! }),
     },
     api.isAuthorized("OrchestrationsPurgeInstance") && {
