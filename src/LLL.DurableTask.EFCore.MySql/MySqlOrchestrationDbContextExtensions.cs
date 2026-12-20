@@ -14,14 +14,12 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
 {
     private const IsolationLevel TransactionIsolationLevel = IsolationLevel.ReadCommitted;
 
-    public override async Task Migrate(OrchestrationDbContext dbContext)
-    {
-        await dbContext.Database.MigrateAsync();
-    }
+    public override Task Migrate(OrchestrationDbContext dbContext) =>
+        dbContext.Database.MigrateAsync();
 
     public override async Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action)
     {
-        using var transaction = dbContext.Database.BeginTransaction(TransactionIsolationLevel);
+        using var transaction = await dbContext.Database.BeginTransactionAsync(TransactionIsolationLevel);
         await action();
 
         await transaction.CommitAsync();
@@ -49,7 +47,7 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                     OrchestrationMessages.AvailableAt <= {0}
                     AND Instances.LockedUntil <= {0}
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
+                FOR UPDATE OF Instances SKIP LOCKED
             ", DateTime.UtcNow).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)
@@ -81,7 +79,7 @@ public class MySqlOrchestrationDbContextExtensions : OrchestrationDbContextExten
                     AND OrchestrationMessages.Queue IN ({queuesParams})
                     AND Instances.LockedUntil <= {utcNowParam}
                 LIMIT 1
-                FOR UPDATE SKIP LOCKED
+                FOR UPDATE OF Instances SKIP LOCKED
             ", parameters).WithStraightJoin().ToArrayAsync()).FirstOrDefault();
 
         if (instance is null)

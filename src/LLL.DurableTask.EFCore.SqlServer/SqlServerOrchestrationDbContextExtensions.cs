@@ -13,14 +13,12 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
 {
     private const IsolationLevel TransactionIsolationLevel = IsolationLevel.ReadCommitted;
 
-    public override async Task Migrate(OrchestrationDbContext dbContext)
-    {
-        await dbContext.Database.MigrateAsync();
-    }
+    public override Task Migrate(OrchestrationDbContext dbContext) =>
+        dbContext.Database.MigrateAsync();
 
     public override async Task WithinTransaction(OrchestrationDbContext dbContext, Func<Task> action)
     {
-        using var transaction = dbContext.Database.BeginTransaction(TransactionIsolationLevel);
+        using var transaction = await dbContext.Database.BeginTransactionAsync(TransactionIsolationLevel);
         await action();
 
         await transaction.CommitAsync();
@@ -41,7 +39,7 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         var instance = (await dbContext.Instances.FromSqlRaw(@"
                     SELECT TOP 1 Instances.*
                     FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, INDEX(IX_Instances_InstanceId_LockedUntil))
+                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_Instances_InstanceId_LockedUntil))
                             ON OrchestrationMessages.InstanceId = Instances.InstanceId
                     WHERE
                         OrchestrationMessages.AvailableAt <= {0}
@@ -70,7 +68,7 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         var instance = (await dbContext.Instances.FromSqlRaw($@"
                     SELECT TOP 1 Instances.*
                     FROM OrchestrationMessages WITH (INDEX(IX_OrchestrationMessages_AvailableAt_Queue_InstanceId))
-                        INNER JOIN Instances WITH (UPDLOCK, READPAST, INDEX(IX_Instances_InstanceId_LockedUntil))
+                        INNER JOIN Instances WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_Instances_InstanceId_LockedUntil))
                             ON OrchestrationMessages.InstanceId = Instances.InstanceId
                     WHERE
                         OrchestrationMessages.AvailableAt <= {utcNowParam}
@@ -94,7 +92,7 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
     {
         var instance = (await dbContext.ActivityMessages.FromSqlRaw(@"
                     SELECT TOP 1 *
-                    FROM ActivityMessages WITH (UPDLOCK, READPAST, INDEX(IX_ActivityMessages_LockedUntil_Queue))
+                    FROM ActivityMessages WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_ActivityMessages_LockedUntil_Queue))
                     WHERE LockedUntil <= {0}
                 ", DateTime.UtcNow).ToArrayAsync()).FirstOrDefault();
 
@@ -120,7 +118,7 @@ public class SqlServerOrchestrationDbContextExtensions : OrchestrationDbContextE
         var instance = (await dbContext.ActivityMessages.FromSqlRaw($@"
                 SELECT TOP 1 *
                 FROM ActivityMessages
-                WITH (UPDLOCK, READPAST, INDEX(IX_ActivityMessages_LockedUntil_Queue))
+                WITH (UPDLOCK, READPAST, ROWLOCK, INDEX(IX_ActivityMessages_LockedUntil_Queue))
                 WHERE Queue IN ({queuesParams})
                     AND LockedUntil <= {utcNowParam}
             ", parameters).ToArrayAsync()).FirstOrDefault();
