@@ -36,13 +36,15 @@ export function Pagination(props: Props) {
 
   return (
     <Stack
-      marginX={2}
       direction="row"
       spacing={{ xs: 1, sm: 4 }}
-      alignItems="center"
-      justifyContent={{ xs: "space-between", sm: "center" }}
+      sx={{
+        mx: 2,
+        alignItems: "center",
+        justifyContent: { xs: "space-between", sm: "center" },
+      }}
     >
-      <Stack direction="row" alignItems="center">
+      <Stack direction="row" sx={{ alignItems: "center" }}>
         <Typography
           variant="body2"
           sx={{

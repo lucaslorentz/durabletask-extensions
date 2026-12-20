@@ -81,7 +81,7 @@ export function Rewind(props: Props) {
             size={12}
             container
             spacing={1}
-            justifyContent="space-between"
+            sx={{ justifyContent: "space-between" }}
           >
             <Grid>
               <LoadingButton

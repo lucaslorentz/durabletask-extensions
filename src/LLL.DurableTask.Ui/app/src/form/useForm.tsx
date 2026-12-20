@@ -1,4 +1,11 @@
-import { action, autorun, makeObservable, observable, runInAction } from "mobx";
+import {
+  actionBound,
+  autorun,
+  makeObservable,
+  observable,
+  observableDeep,
+  runInAction,
+} from "mobx";
 import { Observer } from "mobx-react-lite";
 import React, { useState } from "react";
 import { Schema, ValidationError, reach } from "yup";
@@ -23,10 +30,10 @@ export class Form<T> {
     this.errors = {};
 
     makeObservable(this, {
-      value: observable.deep,
-      errors: observable.deep,
+      value: observableDeep,
+      errors: observableDeep,
       pendingValidation: observable,
-      reset: action.bound,
+      reset: actionBound,
     });
 
     autorun(

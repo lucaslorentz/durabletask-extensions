@@ -98,9 +98,7 @@ export function OrchestrationsSearch(props: Props) {
                   size="small"
                   value={toLocalISO(createdTimeFrom)}
                   onChange={(e) => setCreatedTimeFrom(toUtcISO(e.target.value))}
-                  InputLabelProps={{
-                    shrink: true,
-                  }}
+                  slotProps={{ inputLabel: { shrink: true } }}
                 />
               </Grid>
               <Grid size={{ xs: 12, sm: 6, md: 3 }}>
@@ -111,9 +109,7 @@ export function OrchestrationsSearch(props: Props) {
                   size="small"
                   value={toLocalISO(createdTimeTo)}
                   onChange={(e) => setCreatedTimeTo(toUtcISO(e.target.value))}
-                  InputLabelProps={{
-                    shrink: true,
-                  }}
+                  slotProps={{ inputLabel: { shrink: true } }}
                 />
               </Grid>
             </>
@@ -177,7 +173,7 @@ export function OrchestrationsSearch(props: Props) {
               </Grid>
               {tags.map((tag, index) => (
                 <Grid key={index} size={12}>
-                  <Stack direction="row" alignItems="start" spacing={1}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: "start" }}>
                     <Grid container spacing={2}>
                       <Grid size={{ xs: 12, sm: 6 }}>
                         <TextField

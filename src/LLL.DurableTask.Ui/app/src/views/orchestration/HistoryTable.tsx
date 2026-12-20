@@ -138,7 +138,7 @@ export function HistoryTable(props: Props) {
                   padding="none"
                   style={{ wordBreak: "break-all", width: "30%" }}
                 >
-                  <Box padding={1} style={{ maxHeight: 100, overflow: "auto" }}>
+                  <Box sx={{ p: 1 }} style={{ maxHeight: 100, overflow: "auto" }}>
                     {row.event.input ??
                       row.event.result ??
                       row.event.reason ??

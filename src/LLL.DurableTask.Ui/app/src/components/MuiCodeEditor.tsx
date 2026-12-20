@@ -22,19 +22,21 @@ export function MuiCodeEditor(props: Props) {
     <MuiTextField
       {...other}
       multiline
-      InputLabelProps={{ shrink: true }}
       disabled={disabled}
-      InputProps={{
-        inputComponent: wrappedEditor as any,
-        inputProps: {
-          ...(editorProps as any),
-          options: {
-            minimap: {
-              enabled: false,
+      slotProps={{
+        inputLabel: { shrink: true },
+        input: {
+          inputComponent: wrappedEditor as any,
+          inputProps: {
+            ...(editorProps as any),
+            options: {
+              minimap: {
+                enabled: false,
+              },
+              wordBasedSuggestions: false,
+              disabled: disabled,
+              lineNumbersMinChars: 1,
             },
-            wordBasedSuggestions: false,
-            disabled: disabled,
-            lineNumbersMinChars: 1,
           },
         },
       }}

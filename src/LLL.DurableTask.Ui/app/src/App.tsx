@@ -19,7 +19,7 @@ export function App() {
       <CssBaseline />
       <TopNav />
       <Container maxWidth="xl">
-        <Box marginTop={3}>
+        <Box sx={{ mt: 3 }}>
           <Suspense fallback={<CircularProgress />}>
             <Routes>
               <Route

@@ -125,7 +125,7 @@ export function OrchestrationsTable({ result, onAction }: Props) {
     <TableContainer>
       {selectedIds.length > 0 && (
         <Toolbar variant="dense" sx={{ bgcolor: "action.selected" }}>
-          <Typography flex={1} variant="subtitle2">
+          <Typography sx={{ flex: 1 }} variant="subtitle2">
             {selectedIds.length} selected
           </Typography>
           <Stack direction="row" spacing={1}>
