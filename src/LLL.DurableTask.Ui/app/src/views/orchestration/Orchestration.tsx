@@ -124,7 +124,7 @@ export function Orchestration() {
 
   return (
     <div>
-      <Box marginBottom={1}>
+      <Box sx={{ mb: 1 }}>
         <Breadcrumbs aria-label="breadcrumb">
           <Link component={RouterLink} to="/orchestrations" underline="hover">
             Orchestrations
@@ -145,8 +145,8 @@ export function Orchestration() {
           )}
         </Breadcrumbs>
       </Box>
-      <Stack direction="row" spacing={4} alignItems="center">
-        <Box flex={1}>
+      <Stack direction="row" spacing={4} sx={{ alignItems: "center" }}>
+        <Box sx={{ flex: 1 }}>
           <AutoRefreshButton
             onClick={stateQuery.refetch}
             refreshInterval={refreshInterval}
@@ -217,13 +217,13 @@ export function Orchestration() {
           </Stack>
         )}
       </Stack>
-      <Box height={4} marginTop={0.5} marginBottom={0.5}>
+      <Box sx={{ height: 4, mt: 0.5, mb: 0.5 }}>
         {(stateQuery.isFetching || historyQuery.isFetching) && (
           <LinearProgress />
         )}
       </Box>
       {stateQuery.error ?? historyQuery.error ? (
-        <Box marginBottom={2}>
+        <Box sx={{ mb: 2 }}>
           <ErrorAlert error={stateQuery.error ?? historyQuery.error} />
         </Box>
       ) : null}
@@ -271,7 +271,7 @@ export function Orchestration() {
               )}
             {apiClient.isAuthorized("OrchestrationsRaiseEvent") &&
               tab === "raise_event" && (
-                <Box padding={2}>
+                <Box sx={{ p: 2 }}>
                   <RaiseEvent
                     instanceId={instanceId}
                     onRaiseEvent={stateQuery.refetch}
@@ -279,7 +279,7 @@ export function Orchestration() {
                 </Box>
               )}
             {tab === "json" && (
-              <Box padding={2}>
+              <Box sx={{ p: 2 }}>
                 <pre style={{ whiteSpace: "pre-wrap", wordBreak: "break-all" }}>
                   {JSON.stringify(
                     { state: stateQuery.data, history: historyQuery.data },

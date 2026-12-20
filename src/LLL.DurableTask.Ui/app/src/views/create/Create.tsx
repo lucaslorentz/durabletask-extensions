@@ -100,7 +100,7 @@ export function Create() {
 
   return (
     <div>
-      <Box marginBottom={2}>
+      <Box sx={{ mb: 2 }}>
         <Breadcrumbs aria-label="breadcrumb">
           <Link component={RouterLink} to="/orchestrations" underline="hover">
             Orchestrations
@@ -109,7 +109,7 @@ export function Create() {
         </Breadcrumbs>
       </Box>
       <Paper variant="outlined">
-        <Box padding={2}>
+        <Box sx={{ p: 2 }}>
           <Grid container spacing={2}>
             <Grid size={{ xs: 12, sm: 6 }}>
               <TextField field={form.field("name")} autoFocus />
@@ -143,7 +143,7 @@ export function Create() {
                 {form.field("tags").render((field) =>
                   field.fields().map((tagField) => (
                     <Grid key={tagField.path} size={12}>
-                      <Stack direction="row" alignItems="start" spacing={1}>
+                      <Stack direction="row" spacing={1} sx={{ alignItems: "start" }}>
                         <Grid container spacing={2}>
                           <Grid size={{ xs: 12, sm: 6 }}>
                             <TextField field={tagField.field("key")} />
@@ -168,7 +168,7 @@ export function Create() {
                 size={12}
                 container
                 spacing={1}
-                justifyContent="space-between"
+                sx={{ justifyContent: "space-between" }}
               >
                 <Grid>
                   <LoadingButton

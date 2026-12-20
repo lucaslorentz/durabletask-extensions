@@ -81,12 +81,12 @@ export function Orchestrations() {
 
   return (
     <div>
-      <Box marginBottom={2}>
+      <Box sx={{ mb: 2 }}>
         <Breadcrumbs aria-label="breadcrumb">
           <Typography color="textPrimary">Orchestrations</Typography>
         </Breadcrumbs>
       </Box>
-      <Box marginBottom={2}>
+      <Box sx={{ mb: 2 }}>
         <OrchestrationsSearch searchState={filter} />
       </Box>
       <Box>
@@ -96,11 +96,11 @@ export function Orchestrations() {
           onClick={query.refetch}
         />
       </Box>
-      <Box height={4} marginTop={0.5} marginBottom={0.5}>
+      <Box sx={{ height: 4, mt: 0.5, mb: 0.5 }}>
         {query.isFetching && <LinearProgress />}
       </Box>
       {query.isError ? (
-        <Box marginBottom={2}>
+        <Box sx={{ mb: 2 }}>
           <ErrorAlert error={query.error} />
         </Box>
       ) : null}

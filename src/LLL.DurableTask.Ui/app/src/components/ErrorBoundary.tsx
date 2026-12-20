@@ -21,11 +21,11 @@ export class ErrorBoundary extends React.Component<Props, State> {
   render() {
     if (this.state.error) {
       return (
-        <Box padding={3}>
+        <Box sx={{ p: 3 }}>
           <Alert severity="error">
             <AlertTitle>Something went wrong</AlertTitle>
             {this.state.error.message}
-            <Box marginTop={2}>
+            <Box sx={{ mt: 2 }}>
               <Button
                 variant="outlined"
                 size="small"

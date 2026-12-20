@@ -154,7 +154,7 @@ export function TopNav() {
           }}
         >
           <Box onClick={handleDrawerToggle} sx={{ textAlign: "center" }}>
-            <Box marginY={2}>{logoLink}</Box>
+            <Box sx={{ my: 2 }}>{logoLink}</Box>
             <Divider />
             <List>
               {pages.map((page) => (
