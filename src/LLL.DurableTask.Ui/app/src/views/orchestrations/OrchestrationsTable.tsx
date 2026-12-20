@@ -1,30 +1,22 @@
-import DeleteIcon from "@mui/icons-material/Delete";
-import StopIcon from "@mui/icons-material/Stop";
-import ReplayIcon from "@mui/icons-material/Replay";
+import { Delete, Replay, Stop } from "@mui/icons-material";
 import { LoadingButton } from "@mui/lab";
 import {
-  Box,
-  Checkbox,
-  Chip,
-  Link,
-  Stack,
-  Table,
-  TableBody,
-  TableCell,
-  TableContainer,
-  TableHead,
-  TableRow,
-  Toolbar,
-  Typography,
+  Box, Checkbox, Chip, Link, Paper, Stack, Table, TableBody, TableCell,
+  TableContainer, TableHead, TableRow, Toolbar, Typography, useMediaQuery,
 } from "@mui/material";
-import { default as React, useState } from "react";
-import { Link as RouterLink } from "react-router";
 import { useConfirm } from "material-ui-confirm";
 import { useSnackbar } from "notistack";
-import { useApiClient } from "../../hooks/useApiClient";
-import { OrchestrationsResponse } from "../../models/ApiModels";
+import { useState } from "react";
+import { Link as RouterLink } from "react-router";
 import { ReasonDialog } from "../../components/ReasonDialog";
+import { useApiClient } from "../../hooks/useApiClient";
+import { OrchestrationState, OrchestrationsResponse, OrchestrationStatus } from "../../models/ApiModels";
 import { formatDateTime } from "../../utils/date-utils";
+
+const CHIP_COLORS: Record<OrchestrationStatus, "default" | "info" | "success" | "primary" | "error" | "warning"> = {
+  Pending: "default", Running: "info", Completed: "success", ContinuedAsNew: "primary",
+  Failed: "error", Canceled: "default", Terminated: "warning",
+};
 
 interface Props {
   result: OrchestrationsResponse | undefined;
@@ -32,274 +24,186 @@ interface Props {
 }
 
 export function OrchestrationsTable({ result, onAction }: Props) {
-  const apiClient = useApiClient();
+  const api = useApiClient();
   const confirm = useConfirm();
   const { enqueueSnackbar } = useSnackbar();
+  const isMobile = useMediaQuery("(max-width: 599px)");
+
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [loading, setLoading] = useState<string | null>(null);
+  const [pendingAction, setPendingAction] = useState<{
+    label: string;
+    run: (id: string, reason?: string) => Promise<void>;
+  } | null>(null);
 
-  const orchestrations = result?.orchestrationState ?? [];
-  const instanceIds = orchestrations.map(
-    (o) => o.orchestrationInstance.instanceId,
-  );
-  const allSelected =
-    instanceIds.length > 0 && instanceIds.every((id) => selected.has(id));
-  const someSelected = instanceIds.some((id) => selected.has(id));
+  const rows = result?.orchestrationState ?? [];
+  const ids = rows.map((o) => o.orchestrationInstance.instanceId);
+  const selectedIds = ids.filter((id) => selected.has(id));
+  const allSelected = ids.length > 0 && selectedIds.length === ids.length;
+  const showTags = api.hasFeature("Tags");
+  const showExecLink = api.hasFeature("StatePerExecution");
 
-  const toggleAll = () => {
-    if (allSelected) {
-      setSelected(new Set());
-    } else {
-      setSelected(new Set(instanceIds));
-    }
-  };
+  const actions = [
+    api.isAuthorized("OrchestrationsTerminate") && {
+      label: "Terminate", icon: <Stop />, needsReason: true, color: undefined as const,
+      run: (id: string, reason?: string) => api.terminateOrchestration(id, { reason: reason! }),
+    },
+    api.hasFeature("Rewind") && api.isAuthorized("OrchestrationsRewind") && {
+      label: "Rewind", icon: <Replay />, needsReason: true, color: undefined as const,
+      run: (id: string, reason?: string) => api.rewindOrchestration(id, { reason: reason! }),
+    },
+    api.isAuthorized("OrchestrationsPurgeInstance") && {
+      label: "Purge", icon: <Delete />, needsReason: false, color: "error" as const,
+      run: (id: string) => api.purgeOrchestration(id),
+    },
+  ].filter(Boolean) as Array<{
+    label: string; icon: React.ReactNode; needsReason: boolean; color?: "error";
+    run: (id: string, reason?: string) => Promise<void>;
+  }>;
 
-  const toggleOne = (instanceId: string) => {
+  const toggle = (id?: string) =>
     setSelected((prev) => {
+      if (!id) return allSelected ? new Set() : new Set(ids);
       const next = new Set(prev);
-      if (next.has(instanceId)) {
-        next.delete(instanceId);
-      } else {
-        next.add(instanceId);
-      }
+      next.has(id) ? next.delete(id) : next.add(id);
       return next;
     });
-  };
 
-  const selectedIds = instanceIds.filter((id) => selected.has(id));
-
-  const [reasonDialog, setReasonDialog] = useState<{
-    action: string;
-    fn: (instanceId: string, reason: string) => Promise<void>;
-  } | null>(null);
-  const [loading, setLoading] = useState<string | null>(null);
-
-  const executeBulk = async (
-    ids: string[],
-    action: string,
-    fn: (instanceId: string) => Promise<void>,
-  ) => {
-    setLoading(action);
-    let succeeded = 0;
-    let failed = 0;
-    for (const id of ids) {
-      try {
-        await fn(id);
-        succeeded++;
-      } catch {
-        failed++;
-      }
+  const execute = async (label: string, run: (id: string, reason?: string) => Promise<void>, reason?: string) => {
+    const batch = [...selectedIds];
+    setLoading(label);
+    let ok = 0, fail = 0;
+    for (const id of batch) {
+      try { await run(id, reason); ok++; } catch { fail++; }
     }
     setLoading(null);
-
-    const message =
-      failed > 0
-        ? `${action}: ${succeeded} succeeded, ${failed} failed`
-        : `${action}: ${succeeded} succeeded`;
-    enqueueSnackbar(message, {
-      variant: failed > 0 ? "warning" : "success",
-    });
-
+    enqueueSnackbar(`${label}: ${ok} succeeded${fail ? `, ${fail} failed` : ""}`, { variant: fail ? "warning" : "success" });
     setSelected(new Set());
     onAction?.();
   };
 
-  const runBulkAction = async (
-    action: string,
-    fn: (instanceId: string) => Promise<void>,
-  ) => {
-    const ids = [...selectedIds];
-    const { confirmed } = await confirm({
-      description: `This will ${action} ${ids.length} orchestration(s). Continue?`,
-    });
-    if (!confirmed) return;
-    executeBulk(ids, action, fn);
+  const triggerAction = async (act: (typeof actions)[number]) => {
+    if (act.needsReason) return setPendingAction({ label: act.label, run: act.run });
+    const { confirmed } = await confirm({ description: `This will ${act.label} ${selectedIds.length} orchestration(s). Continue?` });
+    if (confirmed) await execute(act.label, act.run);
   };
 
-  const hasActions =
-    apiClient.isAuthorized("OrchestrationsTerminate") ||
-    apiClient.isAuthorized("OrchestrationsPurgeInstance") ||
-    (apiClient.hasFeature("Rewind") &&
-      apiClient.isAuthorized("OrchestrationsRewind"));
+  const renderMeta = (o: OrchestrationState) => {
+    const { instanceId, executionId } = o.orchestrationInstance;
+    const color = CHIP_COLORS[o.orchestrationStatus] ?? "default";
+    const tags = showTags && o.tags ? Object.entries(o.tags) : [];
+    return {
+      instanceId, executionId, tags,
+      chip: <Chip size="small" label={o.orchestrationStatus} color={color} variant={color === "default" ? "outlined" : "filled"} />,
+      instanceLink: <Link component={RouterLink} to={`/orchestrations/${encodeURIComponent(instanceId)}`} underline="hover">{instanceId}</Link>,
+      execNode: showExecLink
+        ? <Link component={RouterLink} to={`/orchestrations/${encodeURIComponent(instanceId)}/${encodeURIComponent(executionId)}`} underline="hover">{executionId}</Link>
+        : executionId,
+    };
+  };
 
   return (
-    <TableContainer>
+    <>
       {selectedIds.length > 0 && (
-        <Toolbar variant="dense" sx={{ bgcolor: "action.selected" }}>
-          <Typography sx={{ flex: 1 }} variant="subtitle2">
-            {selectedIds.length} selected
-          </Typography>
-          <Stack direction="row" spacing={1}>
-            {apiClient.isAuthorized("OrchestrationsTerminate") && (
+        <Toolbar variant="dense" sx={{ bgcolor: "action.selected", flexWrap: "wrap", gap: 1 }}>
+          <Typography sx={{ flex: 1, minWidth: 0 }} variant="subtitle2">{selectedIds.length} selected</Typography>
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap" }}>
+            {actions.map((act) => (
               <LoadingButton
-                size="small"
-                startIcon={<StopIcon />}
-                loading={loading === "Terminate"}
-                loadingPosition="start"
-                disabled={loading !== null}
-                onClick={() =>
-                  setReasonDialog({
-                    action: "Terminate",
-                    fn: (id, reason) =>
-                      apiClient.terminateOrchestration(id, { reason }),
-                  })
-                }
+                key={act.label} size="small" color={act.color} startIcon={act.icon}
+                loading={loading === act.label} loadingPosition="start" disabled={loading !== null}
+                onClick={() => triggerAction(act)}
               >
-                Terminate
+                {act.label}
               </LoadingButton>
-            )}
-            {apiClient.hasFeature("Rewind") &&
-              apiClient.isAuthorized("OrchestrationsRewind") && (
-                <LoadingButton
-                  size="small"
-                  startIcon={<ReplayIcon />}
-                  loading={loading === "Rewind"}
-                  loadingPosition="start"
-                  disabled={loading !== null}
-                  onClick={() =>
-                    setReasonDialog({
-                      action: "Rewind",
-                      fn: (id, reason) =>
-                        apiClient.rewindOrchestration(id, { reason }),
-                    })
-                  }
-                >
-                  Rewind
-                </LoadingButton>
-              )}
-            {apiClient.isAuthorized("OrchestrationsPurgeInstance") && (
-              <LoadingButton
-                size="small"
-                color="error"
-                startIcon={<DeleteIcon />}
-                loading={loading === "Purge"}
-                loadingPosition="start"
-                disabled={loading !== null}
-                onClick={() =>
-                  runBulkAction("Purge", (id) =>
-                    apiClient.purgeOrchestration(id),
-                  )
-                }
-              >
-                Purge
-              </LoadingButton>
-            )}
+            ))}
           </Stack>
         </Toolbar>
       )}
-      <Table sx={{ tableLayout: "fixed", wordBreak: "break-word" }}>
-        <TableHead>
-          <TableRow>
-            {hasActions && (
-              <TableCell padding="checkbox">
-                <Checkbox
-                  indeterminate={someSelected && !allSelected}
-                  checked={allSelected}
-                  onChange={toggleAll}
-                />
-              </TableCell>
-            )}
-            <TableCell>InstanceId</TableCell>
-            <TableCell>ExecutionId</TableCell>
-            <TableCell>Name</TableCell>
-            <TableCell>Status</TableCell>
-            <TableCell>CreatedTime</TableCell>
-            <TableCell>LastUpdatedTime</TableCell>
-            {apiClient.hasFeature("Tags") && <TableCell>Tags</TableCell>}
-          </TableRow>
-        </TableHead>
-        <TableBody>
-          {orchestrations.map((orchestration) => {
-            const instanceId = orchestration.orchestrationInstance.instanceId;
-            const isSelected = selected.has(instanceId);
+
+      {isMobile ? (
+        <Stack spacing={1} sx={{ p: 1.5 }}>
+          {rows.map((o) => {
+            const m = renderMeta(o);
+            const checked = selected.has(m.instanceId);
             return (
-              <TableRow
-                key={orchestration.orchestrationInstance.executionId}
-                selected={isSelected}
-              >
-                {hasActions && (
-                  <TableCell padding="checkbox">
-                    <Checkbox
-                      checked={isSelected}
-                      onChange={() => toggleOne(instanceId)}
-                    />
-                  </TableCell>
-                )}
-                <TableCell>
-                  <Link
-                    component={RouterLink}
-                    to={`/orchestrations/${encodeURIComponent(instanceId)}`}
-                    underline="hover"
-                  >
-                    {instanceId}
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  {apiClient.hasFeature("StatePerExecution") ? (
-                    <Link
-                      component={RouterLink}
-                      to={`/orchestrations/${encodeURIComponent(
-                        instanceId,
-                      )}/${encodeURIComponent(
-                        orchestration.orchestrationInstance.executionId,
-                      )}`}
-                      underline="hover"
-                    >
-                      {orchestration.orchestrationInstance.executionId}
-                    </Link>
-                  ) : (
-                    orchestration.orchestrationInstance.executionId
-                  )}
-                </TableCell>
-                <TableCell>{orchestration.name}</TableCell>
-                <TableCell>{orchestration.orchestrationStatus}</TableCell>
-                <TableCell>
-                  {formatDateTime(orchestration.createdTime)}
-                </TableCell>
-                <TableCell>
-                  {formatDateTime(orchestration.lastUpdatedTime)}
-                </TableCell>
-                {apiClient.hasFeature("Tags") && (
-                  <TableCell padding="none">
-                    <Box
-                      sx={{
-                        display: "flex",
-                        flexWrap: "wrap",
-                        mx: 1.5,
-                        "& > *": { m: 0.25 },
-                      }}
-                    >
-                      {orchestration.tags &&
-                        Object.entries(orchestration.tags).map(
-                          ([key, value]) => (
-                            <Chip
-                              key={key}
-                              size="small"
-                              label={`${key}: ${value}`}
-                            />
-                          ),
-                        )}
+              <Paper key={m.instanceId} variant="outlined" sx={{ p: 1.5, bgcolor: checked ? "action.selected" : "background.default" }}>
+                <Stack spacing={1}>
+                  <Stack direction="row" spacing={1} sx={{ alignItems: "center", flexWrap: "wrap" }}>
+                    {actions.length > 0 && <Checkbox size="small" checked={checked} onChange={() => toggle(m.instanceId)} />}
+                    <Box sx={{ fontWeight: 600, fontSize: "1rem", wordBreak: "break-all", flex: "1 1 auto", minWidth: 0 }}>{m.instanceLink}</Box>
+                    {m.chip}
+                  </Stack>
+                  <Typography variant="subtitle1">{o.name}</Typography>
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ color: "text.secondary" }}>
+                    <Typography variant="body2">Created: {formatDateTime(o.createdTime)}</Typography>
+                    <Typography variant="body2">Updated: {formatDateTime(o.lastUpdatedTime)}</Typography>
+                  </Stack>
+                  <Typography variant="body2" sx={{ wordBreak: "break-all" }}>Execution: {m.execNode}</Typography>
+                  {m.tags.length > 0 && (
+                    <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5 }}>
+                      {m.tags.map(([k, v]) => <Chip key={k} size="small" variant="outlined" label={`${k}: ${v}`} />)}
                     </Box>
-                  </TableCell>
-                )}
-              </TableRow>
+                  )}
+                </Stack>
+              </Paper>
             );
           })}
-        </TableBody>
-      </Table>
+        </Stack>
+      ) : (
+        <TableContainer sx={{ overflowX: "auto" }}>
+          <Table sx={{ tableLayout: "fixed", wordBreak: "break-word", minWidth: 760 }}>
+            <TableHead>
+              <TableRow>
+                {actions.length > 0 && (
+                  <TableCell padding="checkbox">
+                    <Checkbox indeterminate={selectedIds.length > 0 && !allSelected} checked={allSelected} onChange={() => toggle()} />
+                  </TableCell>
+                )}
+                {["InstanceId", "ExecutionId", "Name", "Status", "CreatedTime", "LastUpdatedTime", ...(showTags ? ["Tags"] : [])].map((h) => (
+                  <TableCell key={h}>{h}</TableCell>
+                ))}
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {rows.map((o) => {
+                const m = renderMeta(o);
+                const checked = selected.has(m.instanceId);
+                return (
+                  <TableRow key={m.instanceId} selected={checked}>
+                    {actions.length > 0 && <TableCell padding="checkbox"><Checkbox checked={checked} onChange={() => toggle(m.instanceId)} /></TableCell>}
+                    <TableCell>{m.instanceLink}</TableCell>
+                    <TableCell>{m.execNode}</TableCell>
+                    <TableCell>{o.name}</TableCell>
+                    <TableCell>{m.chip}</TableCell>
+                    <TableCell>{formatDateTime(o.createdTime)}</TableCell>
+                    <TableCell>{formatDateTime(o.lastUpdatedTime)}</TableCell>
+                    {showTags && (
+                      <TableCell padding="none">
+                        <Box sx={{ display: "flex", flexWrap: "wrap", mx: 1.5, gap: 0.5 }}>
+                          {m.tags.map(([k, v]) => <Chip key={k} size="small" label={`${k}: ${v}`} />)}
+                        </Box>
+                      </TableCell>
+                    )}
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      )}
+
       <ReasonDialog
-        open={reasonDialog !== null}
-        title={reasonDialog?.action ?? ""}
-        description={`This will ${reasonDialog?.action.toLowerCase()} ${selectedIds.length} orchestration(s).`}
-        onClose={() => setReasonDialog(null)}
+        open={!!pendingAction}
+        title={pendingAction?.label ?? ""}
+        description={`This will ${pendingAction?.label.toLowerCase()} ${selectedIds.length} orchestration(s).`}
+        onClose={() => setPendingAction(null)}
         onConfirm={(reason) => {
-          const dialog = reasonDialog;
-          const ids = [...selectedIds];
-          setReasonDialog(null);
-          if (dialog) {
-            executeBulk(ids, dialog.action, (id) => dialog.fn(id, reason));
-          }
+          const act = pendingAction;
+          setPendingAction(null);
+          if (act) void execute(act.label, act.run, reason);
         }}
       />
-    </TableContainer>
+    </>
   );
 }

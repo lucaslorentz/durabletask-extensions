@@ -40,7 +40,8 @@ aspire run
 This starts: Server, Api, Ui, OrchestrationWorker, CarWorker, FlightWorker, HotelWorker, BpmnWorker.
 
 Then use Playwright to verify the UI:
-1. Navigate to the UI (https://localhost:5002)
+
+1. Navigate to the UI (<https://localhost:5002>)
 2. Verify the home page loads ("Welcome to Durable Task UI")
 3. Navigate to Orchestrations page - verify table renders
 4. Create a **BookParallel** orchestration (Name: `BookParallel`, Version: `v1`, Input: `{}`)
