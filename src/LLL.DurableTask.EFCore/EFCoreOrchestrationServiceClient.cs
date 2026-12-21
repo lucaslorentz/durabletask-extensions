@@ -9,6 +9,7 @@ using DurableTask.Core.History;
 using DurableTask.Core.Query;
 using DurableTask.Core.Tracing;
 using LLL.DurableTask.Core;
+using LLL.DurableTask.EFCore.Entities;
 using LLL.DurableTask.EFCore.Extensions;
 using LLL.DurableTask.EFCore.Mappers;
 using LLL.DurableTask.EFCore.Polling;
@@ -117,13 +118,15 @@ public partial class EFCoreOrchestrationService :
     {
         using var dbContext = _dbContextFactory.CreateDbContext();
 
-        var query = dbContext.Executions
-            .Where(e => e.InstanceId == instanceId);
+        IQueryable<Execution> query;
 
         if (executionId is null)
-            query = query.Join(dbContext.Instances, x => x.ExecutionId, x => x.LastExecutionId, (x, y) => x);
+            query = dbContext.Instances
+                .Where(i => i.InstanceId == instanceId)
+                .Join(dbContext.Executions, x => x.LastExecutionId, x => x.ExecutionId, (x, y) => y);
         else
-            query = query.Where(e => e.ExecutionId == executionId);
+            query = dbContext.Executions
+                .Where(e => e.InstanceId == instanceId && e.ExecutionId == executionId);
 
         var execution = await query.FirstOrDefaultAsync();
 
@@ -187,12 +190,13 @@ public partial class EFCoreOrchestrationService :
         {
             return await GetOrchestrationStateAsync(instanceId, executionId);
         },
-        s => IsFinalExecutionStatus(s.OrchestrationStatus),
+        // The instance may not exist yet
+        s => s is not null && IsFinalExecutionStatus(s.OrchestrationStatus),
         timeout,
         _options.PollingInterval,
         stoppableCancellationToken);
 
-        if (!IsFinalExecutionStatus(state.OrchestrationStatus))
+        if (state is null || !IsFinalExecutionStatus(state.OrchestrationStatus))
             return null;
 
         return state;
