@@ -350,6 +350,94 @@ public abstract class StorageTestBase : IAsyncLifetime
         state.Tags.Should().BeEquivalentTo(tags);
     }
 
+    private static OrchestrationInstance WaitTarget(OrchestrationInstance created, bool useExecutionId)
+    {
+        return new OrchestrationInstance
+        {
+            InstanceId = created.InstanceId,
+            ExecutionId = useExecutionId ? created.ExecutionId : null
+        };
+    }
+
+    [Trait("Category", "Integration")]
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitForOrchestration_ShouldReturnTheFinalState(bool useExecutionId)
+    {
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var created = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name, EmptyOrchestration.Version, string.Empty);
+
+        var state = await taskHubClient.WaitForOrchestrationAsync(WaitTarget(created, useExecutionId), FastWaitTimeout);
+
+        state.Should().NotBeNull();
+        state.OrchestrationStatus.Should().Be(OrchestrationStatus.Completed);
+        state.OrchestrationInstance.ExecutionId.Should().Be(created.ExecutionId);
+    }
+
+    [Trait("Category", "Integration")]
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WaitForOrchestration_WhenTheInstanceDoesNotExist_ShouldReturnNullAtTheTimeout(bool useExecutionId)
+    {
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var missing = new OrchestrationInstance
+        {
+            InstanceId = Guid.NewGuid().ToString("N"),
+            ExecutionId = useExecutionId ? Guid.NewGuid().ToString("N") : null
+        };
+
+        var state = await taskHubClient.WaitForOrchestrationAsync(missing, TimeSpan.FromSeconds(2));
+
+        state.Should().BeNull();
+    }
+
+    [Trait("Category", "Integration")]
+    [SkippableFact]
+    public async Task WaitForOrchestration_WhenTheInstanceIsCreatedWhileWaiting_ShouldReturnItsFinalState()
+    {
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+        var instanceId = Guid.NewGuid().ToString("N");
+
+        var wait = taskHubClient.WaitForOrchestrationAsync(new OrchestrationInstance { InstanceId = instanceId }, FastWaitTimeout);
+        await Task.Delay(500);
+        await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name, EmptyOrchestration.Version, instanceId, string.Empty);
+
+        var state = await wait;
+
+        state.Should().NotBeNull();
+        state.OrchestrationStatus.Should().Be(OrchestrationStatus.Completed);
+    }
+
+    [Trait("Category", "Integration")]
+    [SkippableFact]
+    public async Task WaitForOrchestration_ShouldReturnTheTags()
+    {
+        Skip.IfNot(SupportsTags, "Tags not supported");
+
+        var taskHubClient = _host.Services.GetRequiredService<TaskHubClient>();
+
+        var tags = new Dictionary<string, string> {
+            { "Tag1", "Value1" },
+            { "Tag2", "Value2" }
+        };
+
+        var instance = await taskHubClient.CreateOrchestrationInstanceAsync(
+            EmptyOrchestration.Name,
+            EmptyOrchestration.Version,
+            Guid.NewGuid().ToString(),
+            string.Empty,
+            tags);
+
+        var state = await taskHubClient.WaitForOrchestrationAsync(instance, FastWaitTimeout);
+
+        state.Should().NotBeNull();
+        state.Tags.Should().BeEquivalentTo(tags);
+    }
+
     [Trait("Category", "Integration")]
     [SkippableFact]
     public async Task PurgeInstanceStateWithInstanceId_ShouldPurge()
