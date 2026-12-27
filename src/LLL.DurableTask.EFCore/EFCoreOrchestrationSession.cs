@@ -51,17 +51,25 @@ public class EFCoreOrchestrationSession : IOrchestrationSession
     public async Task<IList<TaskMessage>> FetchNewOrchestrationMessagesAsync(
         TaskOrchestrationWorkItem workItem)
     {
-        return await BackoffPollingHelper.PollAsync(async () =>
+        try
         {
-            using var dbContext = _dbContextFactory.CreateDbContext();
-            var messages = await FetchNewMessagesAsync(dbContext);
-            await dbContext.SaveChangesAsync();
-            return messages;
-        },
-        x => x is null || x.Count > 0,
-        _options.FetchNewMessagesPollingTimeout,
-        _options.PollingInterval,
-        _stopCancellationToken);
+            return await BackoffPollingHelper.PollAsync(async () =>
+            {
+                using var dbContext = _dbContextFactory.CreateDbContext();
+                var messages = await FetchNewMessagesAsync(dbContext);
+                await dbContext.SaveChangesAsync();
+                return messages;
+            },
+            x => x is null || x.Count > 0,
+            _options.FetchNewMessagesPollingTimeout,
+            _options.PollingInterval,
+            _stopCancellationToken);
+        }
+        catch (OperationCanceledException) when (_stopCancellationToken.IsCancellationRequested)
+        {
+            // Stopping. Null ends the extended session; an empty list would make DTFx run the orchestration again
+            return null;
+        }
     }
 
     public async Task<IList<TaskMessage>> FetchNewMessagesAsync(
